@@ -10,6 +10,7 @@ import 'package:camera/camera.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import '../ai/ai_json.dart';
 import 'api_key_service.dart';
 import 'pose_movenet.dart';
 
@@ -728,21 +729,19 @@ Return ONLY valid JSON (no markdown, no backticks):
       throw Exception('API Error ${response.statusCode}: ${response.body}');
     }
 
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    final candidates = data['candidates'] as List<dynamic>?;
+    final data = AiJson.tryDecodeObject(response.body);
+    final candidates = data?['candidates'] as List<dynamic>?;
     if (candidates == null || candidates.isEmpty) {
       throw Exception('No response from Gemini Vision API');
     }
 
     String rawText = candidates[0]['content']['parts'][0]['text'] as String;
     rawText = rawText.trim();
-    if (rawText.startsWith('```')) {
-      rawText = rawText.replaceFirst(RegExp(r'^```[a-z]*\n?'), '');
-      rawText = rawText.replaceFirst(RegExp(r'\n?```$'), '');
-      rawText = rawText.trim();
-    }
 
-    final parsed = jsonDecode(rawText) as Map<String, dynamic>;
+    final parsed = AiJson.tryDecodeObject(rawText);
+    if (parsed == null) {
+      throw Exception('The AI returned an unexpected response. Please try again.');
+    }
 
     List<PoseKeypoint> finalKeypoints;
     String engine = 'Gemini AI Vision';

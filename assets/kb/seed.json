@@ -1,0 +1,243 @@
+{
+  "exercises": [
+    {
+      "id": "squat",
+      "name": "Squat",
+      "muscleGroup": "legs",
+      "type": "push-pull", "pushPull": "pull",
+      "level": "beginner",
+      "equipment": "gym",
+      "cues": ["Keep chest up", "Knees tracking toes", "Depth at parallel"],
+      "setsReps": {
+        "strength": ["3-5 sets of 3-5 reps"],
+        "hypertrophy": ["3-4 sets of 8-12 reps"],
+        "endurance": ["2-3 sets of 15-20 reps"]
+      }
+    },
+    {
+      "id": "pushup",
+      "name": "Push-up",
+      "muscleGroup": "chest",
+      "type": "push-pull", "pushPull": "push",
+      "level": "beginner",
+      "equipment": "bodyweight",
+      "cues": ["Hands slightly wider than shoulders", "Core engaged", "Chest to floor"],
+      "setsReps": {
+        "strength": ["3-5 sets of 5 reps"],
+        "hypertrophy": ["3 sets of 8-12 reps"],
+        "endurance": ["2-3 sets of 15+ reps"]
+      }
+    },
+    {
+      "id": "deadlift",
+      "name": "Deadlift",
+      "muscleGroup": "back",
+      "type": "push-pull", "pushPull": "pull",
+      "level": "intermediate",
+      "equipment": "gym",
+      "cues": ["Hip hinge movement", "Back straight", "Drive through heels"],
+      "setsReps": {
+        "strength": ["3-5 sets of 3-5 reps"],
+        "hypertrophy": ["3-4 sets of 6-8 reps"],
+        "endurance": ["2-3 sets of 10-12 reps"]
+      }
+    },
+    {
+      "id": "bicep_curl",
+      "name": "Bicep Curl",
+      "muscleGroup": "arms",
+      "type": "isolation",
+      "level": "beginner",
+      "equipment": "dumbbells",
+      "cues": ["Keep elbows fixed", "Curl without swinging", "Squeeze at top"],
+      "setsReps": {
+        "strength": ["3-4 sets of 5-8 reps"],
+        "hypertrophy": ["3 sets of 8-12 reps"],
+        "endurance": ["2-3 sets of 12-15 reps"]
+      }
+    },
+    {
+      "id": "lunges",
+      "name": "Walking Lunges",
+      "muscleGroup": "legs",
+      "type": "push-pull", "pushPull": "pull",
+      "level": "intermediate",
+      "equipment": "bodyweight",
+      "cues": ["Keep torso upright", "Knee doesn't pass toes", "Full step forward"],
+      "setsReps": {
+        "strength": ["3 sets of 10 reps per leg"],
+        "hypertrophy": ["3 sets of 12 reps per leg"],
+        "endurance": ["2 sets of 15+ reps per leg"]
+      }
+    }
+  ],
+  
+  "foods": [
+    {
+      "id": "egg",
+      "name": "Egg (whole)",
+      "type": "non-veg",
+      "category": "protein",
+      "per100g": {"kcal": 155, "protein": 13, "carbs": 1.1, "fat": 11},
+      "perPiece": {"gram": 50, "kcal": 78, "protein": 6.3, "carbs": 0, "fat": 5.3},
+      "pieceName": "large egg"
+    },
+    {
+      "id": "roti",
+      "name": "Roti (Wheat Flatbread)",
+      "type": "veg",
+      "category": "carb",
+      "per100g": {"kcal": 297, "protein": 10.3, "carbs": 63.3, "fat": 4.3},
+      "perPiece": {"piece": "1 medium", "kcal": 180, "protein": 5.4, "carbs": 35.7, "fat": 2.6}
+    },
+    {
+      "id": "banana",
+      "name": "Banana",
+      "type": "veg",
+      "category": "carb",
+      "per100g": {"kcal": 89, "protein": 1.1, "carbs": 22.8, "fat": 0.3},
+      "perPiece": {"piece": "1 medium (118g)", "kcal": 105, "protein": 1.3, "carbs": 27, "fat": 0.4}
+    },
+    {
+      "id": "chicken_breast",
+      "name": "Chicken Breast (grilled)",
+      "type": "non-veg",
+      "category": "protein",
+      "per100g": {"kcal": 165, "protein": 31, "carbs": 0, "fat": 3.6},
+      "perPiece": {"piece": 150, "kcal": 248, "protein": 46.5, "carbs": 0, "fat": 5.4}
+    },
+    {
+      "id": "rice",
+      "name": "White Rice",
+      "type": "veg",
+      "category": "carb",
+      "per100g": {"kcal": 130, "protein": 2.7, "carbs": 28.7, "fat": 0.2},
+      "perPiece": {"piece": 150, "kcal": 195, "protein": 4.1, "carbs": 43, "fat": 0.3}
+    },
+    {
+      "id": "lentils",
+      "name": "Dal (Lentils)",
+      "type": "veg",
+      "category": "protein",
+      "per100g": {"kcal": 113, "protein": 9, "carbs": 20.1, "fat": 0.4},
+      "perPiece": {"piece": "1 cup (200g)", "kcal": 226, "protein": 18, "carbs": 40.2, "fat": 0.8}
+    },
+    {
+      "id": "salmon",
+      "name": "Salmon (raw)",
+      "type": "non-veg",
+      "category": "protein",
+      "per100g": {"kcal": 206, "protein": 22, "carbs": 0, "fat": 13},
+      "perPiece": {"piece": 180, "kcal": 371, "protein": 39.6, "carbs": 0, "fat": 23.4}
+    },
+    {
+      "id": "potato",
+      "name": "Potato (boiled)",
+      "type": "veg",
+      "category": "carb",
+      "per100g": {"kcal": 87, "protein": 1.9, "carbs": 20.1, "fat": 0.1},
+      "perPiece": {"piece": "1 medium (150g)", "kcal": 130, "protein": 2.9, "carbs": 30.2, "fat": 0.2}
+    },
+    {
+      "id": "almonds",
+      "name": "Almonds",
+      "type": "veg",
+      "category": "fat",
+      "per100g": {"kcal": 579, "protein": 21.2, "carbs": 21.6, "fat": 50},
+      "perPiece": {"piece": "10 almonds (8g)", "kcal": 46, "protein": 1.7, "carbs": 1.6, "fat": 4}
+    }
+  ],
+  
+  "formulas": [
+    {
+      "id": "mifflin_st_jeor_bmr",
+      "name": "Mifflin-St Jeor BMR",
+      "text": "Basal Metabolic Rate calculation.\nMale: BMR = 10 × weightKg + 6.25 × heightCm - 5 × age + 5\nFemale: BMR = 10 × weightKg + 6.25 × heightCm - 5 × age - 161",
+      "category": "formula"
+    },
+    {
+      "id": "mifflin_st_jeor_tdee",
+      "name": "Mifflin-St Jeor TDEE",
+      "text": "Total Daily Energy Expenditure = BMR × Activity Multiplier\nActivity levels: Little (1.2), Light (1.375), Moderate (1.55), Active (1.725), Very Active (1.9), Extra Active (2.0)",
+      "category": "formula"
+    },
+    {
+      "id": "bmi_who",
+      "name": "WHO BMI Classification",
+      "text": "BMI = weightKg / (heightM)²\nUnderweight: <18.5\nNormal: 18.5-24.9\nOverweight: 25-29.9\nObese: ≥30",
+      "category": "formula"
+    },
+    {
+      "id": "calorie_adjustment_fat_loss",
+      "name": "Fat Loss Calorie Adjustment",
+      "text": "Reduce daily calories by 15-20% from TDEE for safe fat loss (approx 0.5-1kg per week).",
+      "category": "formula"
+    },
+    {
+      "id": "calorie_adjustment_muscle_gain",
+      "name": "Muscle Gain Calorie Adjustment",
+      "text": "Increase daily calories by 10-15% from TDEE for controlled muscle gain (0.25-0.5kg per week with training).",
+      "category": "formula"
+    },
+    {
+      "id": "rep_ranges_strength",
+      "name": "Rep Ranges for Strength",
+      "text": "1-5 reps: Maximum strength development\n6-8 reps: Moderate strength with some hypertrophy\n8-12 reps: Hypertrophy-focused\n15+ reps: Muscular endurance",
+      "category": "formula"
+    },
+    {
+      "id": "activity_multipliers",
+      "name": "Activity Multipliers",
+      "text": "Sedentary: 1.2 • Light exercise 1-3x/week: 1.375 • Moderate exercise 3-5x/week: 1.55 • Hard exercise 6-7x/week: 1.725 • Very hard exercise + physical job: 1.9 • Extremely hard training + physical job: 2.0",
+      "category": "formula"
+    },
+    {
+      "id": "app_navigation_home",
+      "name": "App sections and home screen navigation",
+      "text": "Workout Tracking app sections: Home, Plan, Calories, Generate, Saved Workouts, Logger, Pose, AI Agent, Diet Planner, Local Mode, Keys, TUI settings. Home top bar has app logo/name, dark/light theme switch, Saved Workouts tile and Sign out. Home body has exercise search, exercise filters and a clear-filters tile. Go to workout generator opens Generate. AI Agent is a chat to save workouts, edit meals and ask the knowledge base. Diet Planner tracks food, calories and water by hour. Local Mode runs generation on device, shows models for download/import and has knowledge base sync. Keys manages AI API keys and active endpoint. TUI settings has local and internet tools.",
+      "category": "app_guide"
+    },
+    {
+      "id": "app_generate_workout",
+      "name": "Generate workout flow",
+      "text": "Generate workout flow, also reachable from Home: Workout name; Target focus multi-select chest, shoulders, triceps, back, legs, core; Target Duration 30m, 45m, 60m, 75m (minutes); Difficulty Beginner RPE 6-7, Intermediate RPE 8-8.5, Advanced RPE 9-10 (RPE is reps per set); Equipment available Full Commercial Gym with barbells, dumbbells, cables and machines, or Dumbbells & Bench Only for home/hotel; Generate workout via API mode or local mode. Generated workouts are saved to the Saved Workouts section.",
+      "category": "app_guide"
+    },
+    {
+      "id": "app_diet_planner",
+      "name": "Diet Planner flow",
+      "text": "Diet Planner: select a date, then one of 24 one-hour time slots; green slot is filled, red slot is idle. Food activity fields: food item, type veg or non veg, quantity numeric or text, unit g/mg/ml/pcs, optional attach photo, Validate with Gemini or local model, then Save to this slot; saved items can be removed. Water activity: quantity in ml then Save to this slot. Rest activity: sleep hours and sleep minutes then Save to this slot. Daily goals: calorie goal, water goal, rest goal, Save goals. Weekly goals: week calorie, week water, week rest, Save week goals. Diet summary records all diet activities and exports CSV/PDF with tables and graphs.",
+      "category": "app_guide"
+    },
+    {
+      "id": "app_plan_section",
+      "name": "Plan section weekly and single day flows",
+      "text": "Plan section Weekly tab: Primary goal fat loss, weight gain, muscle building, raw strength, general endurance; Experience level Beginner, Intermediate, Advanced; Equipment bodyweight only, dumbbells, resistance bands, full commercial gym; Schedule 2 to 7 days; Exercise types full body, push, pull, legs, upper, lower, rest/light cardio; Exercise combinations chest+tricep, back+bicep, legs+shoulder, custom; Generate plan for a week via API or local mode, then save to History. Single day tab uses the same fields but Schedule selects Day 1 through Day 7. History tab stores results from weekly and single day tabs.",
+      "category": "app_guide"
+    },
+    {
+      "id": "app_calories_section",
+      "name": "Calories section flows",
+      "text": "Calories section Weekly estimate tab fields: Age, Gender male/female/other, Height, Weight, Activity level little or no exercise, 1-3 days/week light, 4-5 days/week moderate, intense exercise 3-4 days/week active, intense exercise 6-7 days/week very active, very intense exercise daily extra active, and Primary Goal Fat loss or Weight gain. Generate Estimate uses API mode or local model. BMI calculate tab uses Age, Gender, Height, Weight and Generate results. Generated results can be saved in the History tab of the Calories section.",
+      "category": "app_guide"
+    },
+    {
+      "id": "app_logger_section",
+      "name": "Logger section tracker history and progress graph",
+      "text": "Logger section Tracker tab: total session timer, rest countdown, start set timer, Target Exercise which can be selected from the library or typed with the keyboard, log performance set by set with weight and repetitions, optional session notes, then Save Completed Session to History. History tab stores tracker results. Progress graph tab shows daily, weekly and monthly tracking data and exports data to local devices as CSV/PDF with tables and graphs.",
+      "category": "app_guide"
+    },
+    {
+      "id": "app_pose_section",
+      "name": "Pose section live tracking and history",
+      "text": "Pose section Live tracking tab: upload a workout video or image and the app analyzes the human pose; a live tracking option tracks a workout in real time. History tab stores live tracking video data.",
+      "category": "app_guide"
+    },
+    {
+      "id": "app_agent_modes",
+      "name": "AI agent modes and capabilities",
+      "text": "AI modes in Workout Tracking: API mode uses Gemini with saved API keys and the active endpoint. Local mode runs AI generation fully on device using downloaded or imported models and can sync the knowledge base. AI Agent mode is a chat that can save workouts, edit meals and ask the knowledge base; it performs actions through tools and never claims success without a tool result. Food slots used by the agent are hourly 0-23 or synonyms such as breakfast, lunch and dinner. TUI settings contains local and internet tools.",
+      "category": "app_guide"
+    }
+  ]
+}

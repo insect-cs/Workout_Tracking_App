@@ -52,14 +52,15 @@ abstract final class CalorieHistoryStore {
     return entry;
   }
 
-  static Future<void> remove(String id) {
-    return _write(read().where((entry) => entry.id != id).toList());
-  }
-
   static Future<void> _write(List<SavedCalorieEntry> entries) {
     return LocalStore.instance.write(
       key,
       entries.map((entry) => entry.toJson()).toList(),
     );
+  }
+
+  /// Removes a saved calorie/BMI entry by id.
+  static Future<void> remove(String id) async {
+    await _write(read().where((entry) => entry.id != id).toList());
   }
 }

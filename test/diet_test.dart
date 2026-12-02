@@ -274,6 +274,9 @@ void main() {
     expect(csv, contains('Diet Summary Export'));
     expect(csv, contains('DAILY BREAKDOWN'));
     expect(csv, contains('ACTIVITY LOG'));
+    expect(csv, contains('GRAPH DATA'));
+    expect(csv, contains('Calories bar'));
+    expect(csv, contains('█'));
     expect(csv, contains('Rest'));
     expect(csv, contains('450'));
   });

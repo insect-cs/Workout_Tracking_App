@@ -74,7 +74,7 @@ class _ExerciseLoggerScreenState extends State<ExerciseLoggerScreen>
         widget.initialExerciseName ??
         (catalog.isNotEmpty ? catalog.first.name : 'Incline Dumbbell Press');
 
-    _customExerciseController = TextEditingController();
+    _customExerciseController = TextEditingController(text: _selectedExercise);
     _weightController = TextEditingController(text: '30');
     _repsController = TextEditingController(text: '10');
     _notesController = TextEditingController();
@@ -259,6 +259,22 @@ class _ExerciseLoggerScreenState extends State<ExerciseLoggerScreen>
   }
 
   void _finishAndSaveSession() {
+    if (_selectedExercise.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.cardSurface,
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            'Enter a target exercise name before saving.',
+            style: GoogleFonts.spaceGrotesk(
+              fontSize: 13,
+              color: AppColors.textWhite,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     if (_currentSessionSets.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -867,9 +883,15 @@ class _ExerciseLoggerScreenState extends State<ExerciseLoggerScreen>
   Widget _buildExerciseSelector() {
     final catalog = widget.state.exerciseCatalog;
     final exerciseNames = catalog.map((e) => e.name).toList();
-    if (!exerciseNames.contains(_selectedExercise)) {
-      exerciseNames.insert(0, _selectedExercise);
+    final typedName = _selectedExercise.trim();
+    // Keep a typed custom exercise available in the menu as well, so the
+    // keyboard and dropdown stay in sync.
+    if (typedName.isNotEmpty && !exerciseNames.contains(typedName)) {
+      exerciseNames.insert(0, typedName);
     }
+    final String? dropdownValue = exerciseNames.contains(_selectedExercise)
+        ? _selectedExercise
+        : (exerciseNames.isNotEmpty ? exerciseNames.first : null);
 
     return Hero(
       tag: AppHeroTags.logExercise(_selectedExercise),
@@ -905,6 +927,52 @@ class _ExerciseLoggerScreenState extends State<ExerciseLoggerScreen>
               ],
             ),
             const SizedBox(height: 8),
+            // Keyboard input: editing this field changes the exercise that
+            // will be attached to the logged session.
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceLow,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: TextField(
+                controller: _customExerciseController,
+                textCapitalization: TextCapitalization.words,
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textWhite,
+                ),
+                decoration: InputDecoration(
+                  border: InputBorder.none,
+                  hintText: 'Type an exercise name',
+                  hintStyle: GoogleFonts.inter(
+                    fontSize: 13,
+                    color: AppColors.textSlate,
+                  ),
+                  prefixIcon: Icon(
+                    Icons.edit_outlined,
+                    size: 18,
+                    color: AppColors.primaryOrange,
+                  ),
+                ),
+                onChanged: (value) {
+                  setState(() => _selectedExercise = value.trim());
+                },
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'OR PICK FROM LIBRARY',
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 0.8,
+                color: AppColors.textSlate,
+              ),
+            ),
+            const SizedBox(height: 6),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
@@ -915,9 +983,11 @@ class _ExerciseLoggerScreenState extends State<ExerciseLoggerScreen>
               child: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
                   isExpanded: true,
-                  value: exerciseNames.contains(_selectedExercise)
-                      ? _selectedExercise
-                      : exerciseNames.first,
+                  value: dropdownValue,
+                  hint: Text(
+                    'Choose an exercise',
+                    style: GoogleFonts.inter(color: AppColors.textSlate),
+                  ),
                   dropdownColor: AppColors.cardSurface,
                   icon: Icon(
                     Icons.keyboard_arrow_down,
@@ -940,6 +1010,7 @@ class _ExerciseLoggerScreenState extends State<ExerciseLoggerScreen>
                     if (val != null) {
                       setState(() {
                         _selectedExercise = val;
+                        _customExerciseController.text = val;
                       });
                     }
                   },

@@ -11,6 +11,10 @@ import '../state/diet_state.dart';
 import '../theme/app_colors.dart';
 import '../widgets/api_key_dialog.dart';
 import '../widgets/nutrient_chart.dart';
+import '../widgets/ai_mode_badge.dart';
+import '../ai/ai_json.dart';
+import '../ai/ai_mode.dart';
+import '../ai/ai_generator.dart';
 
 /// Day planner: pick a date, choose one of the 24 hourly slots, add Food or
 /// Water activities, analyse food with Gemini and track the remainder of the
@@ -135,8 +139,30 @@ class _DietScreenState extends State<DietScreen> {
   /// selected unit to plain numeric amounts (e.g. "250" + "g" -> "250 g").
   String _composeQuantity(String value) {
     final trimmed = value.trim();
-    if (trimmed.isEmpty || double.tryParse(trimmed) == null) return trimmed;
-    return '$trimmed $_quantityUnit';
+    if (trimmed.isEmpty) return trimmed;
+
+    // If the user typed the unit as well ("10 g"), keep the typed value and
+    // make the saved unit match it instead of the dropdown selection.
+    final typedUnit = RegExp(
+      r'(kg|mg|ml|mcg|µg|g|l|pcs|pieces?|pc)\b',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (typedUnit != null) {
+      final unit = DietService.parseQuantity(
+        trimmed,
+        fallbackUnit: _quantityUnit,
+      ).unit;
+      if (kFoodQuantityUnits.contains(unit) && unit != _quantityUnit) {
+        setState(() => _quantityUnit = unit);
+      }
+      return trimmed;
+    }
+
+    // Plain numbers get the unit selected in the editor.
+    if (double.tryParse(trimmed) != null) {
+      return '$trimmed $_quantityUnit';
+    }
+    return trimmed;
   }
 
   Future<void> _pickDate() async {
@@ -256,6 +282,11 @@ class _DietScreenState extends State<DietScreen> {
     if (!await ensureAiAccess(context)) return;
     if (!mounted) return;
 
+    // Select the generator based on the current AI mode.
+    final generator = AiModeController.instance.mode == AiMode.api
+        ? GeminiApiGenerator()
+        : LocalGemmaGenerator();
+
     setState(() {
       _isAnalysing = true;
       _error = null;
@@ -268,6 +299,8 @@ class _DietScreenState extends State<DietScreen> {
         foodType: _foodType,
         quantity: quantity,
         photoName: _photo?.name,
+        quantityUnit: _quantityUnit,
+        generator: generator,
       );
       if (!mounted) return;
       setState(() {
@@ -276,10 +309,24 @@ class _DietScreenState extends State<DietScreen> {
       });
     } catch (e) {
       if (!mounted) return;
+      final message = AiJson.friendlyError(e);
       setState(() {
         _isAnalysing = false;
-        _error = e.toString();
+        // Never leave a stale result on screen after a failed validation.
+        _analysis = null;
+        _error = message;
       });
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.cardSurface,
+          behavior: SnackBarBehavior.floating,
+          content: Text(
+            message,
+            style: GoogleFonts.inter(fontSize: 12, color: AppColors.textWhite),
+          ),
+          duration: const Duration(seconds: 4),
+        ),
+      );
     }
   }
 
@@ -296,6 +343,10 @@ class _DietScreenState extends State<DietScreen> {
         setState(() => _error = 'Validate the food before saving it.');
         return;
       }
+      final parsedUnit = DietService.parseQuantity(
+        analysis.quantity,
+        fallbackUnit: _quantityUnit,
+      ).unit;
       entry = DietEntry(
         id: 'd-${DateTime.now().microsecondsSinceEpoch}',
         slotHour: hour,
@@ -303,7 +354,9 @@ class _DietScreenState extends State<DietScreen> {
         label: analysis.foodItem,
         detail: '${analysis.foodType} • ${analysis.quantity}',
         calories: analysis.calories,
-        quantityUnit: _quantityUnit,
+        quantityUnit: kFoodQuantityUnits.contains(parsedUnit)
+            ? parsedUnit
+            : _quantityUnit,
         photoName: _photo?.name,
         analysis: analysis,
         createdAt: DateTime.now(),
@@ -1782,7 +1835,13 @@ class _DietScreenState extends State<DietScreen> {
                   )
                 : const Icon(Icons.auto_awesome, size: 16),
             label: Text(
-              _isAnalysing ? 'Analysing with Gemini…' : 'Validate with Gemini',
+              _isAnalysing
+                  ? (AiModeController.instance.mode == AiMode.local
+                      ? 'Analysing with Local Model…'
+                      : 'Analysing with Gemini…')
+                  : (AiModeController.instance.mode == AiMode.local
+                      ? 'Validate with Local Model'
+                      : 'Validate with Gemini'),
               style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.bold),
             ),
           ),
@@ -1932,6 +1991,9 @@ class _DietScreenState extends State<DietScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // AI mode badge
+          AiModeBadge(),
+          const SizedBox(height: 8),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2072,6 +2134,18 @@ class _DietScreenState extends State<DietScreen> {
                     color: AppColors.textSlate,
                   ),
                 ),
+                if (entry.analysis?.generatedBy == GeneratedBy.local)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      'Local model',
+                      style: GoogleFonts.inter(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.emerald,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

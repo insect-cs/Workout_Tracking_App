@@ -15,18 +15,17 @@ const int kDefaultWeeklyRestGoalMinutes = kDefaultDailyRestGoalMinutes * 7;
 /// Units offered when a food quantity is entered in an activity slot.
 const List<String> kFoodQuantityUnits = ['g', 'mg', 'ml', 'pcs'];
 
-class FoodNutrient {
-  const FoodNutrient({required this.name, required this.amount});
+// NEW: mode for food analysis generation
+enum GeneratedBy {
+  api,
+  local;
 
-  final String name;
-  final String amount;
+  static GeneratedBy fromJsonString(String value) =>
+      value == 'api' ? GeneratedBy.api : GeneratedBy.local;
+}
 
-  Map<String, dynamic> toJson() => {'name': name, 'amount': amount};
-
-  factory FoodNutrient.fromJson(Map<String, dynamic> json) => FoodNutrient(
-    name: (json['name'] as String?) ?? '',
-    amount: (json['amount'] as String?) ?? '',
-  );
+extension GeneratedByString on GeneratedBy {
+  String toJsonString() => name;
 }
 
 /// Result returned by Gemini for one analysed food portion.
@@ -39,6 +38,7 @@ class FoodAnalysis {
     required this.nutrients,
     required this.summary,
     required this.analysedAt,
+    this.generatedBy = GeneratedBy.api,
   });
 
   final String foodItem;
@@ -48,6 +48,7 @@ class FoodAnalysis {
   final List<FoodNutrient> nutrients;
   final String summary;
   final DateTime analysedAt;
+  final GeneratedBy generatedBy;
 
   Map<String, dynamic> toJson() => {
     'foodItem': foodItem,
@@ -57,6 +58,7 @@ class FoodAnalysis {
     'nutrients': nutrients.map((nutrient) => nutrient.toJson()).toList(),
     'summary': summary,
     'analysedAt': analysedAt.toIso8601String(),
+    'generatedBy': generatedBy.toJsonString(),
   };
 
   factory FoodAnalysis.fromJson(Map<String, dynamic> json) => FoodAnalysis(
@@ -74,6 +76,24 @@ class FoodAnalysis {
     analysedAt:
         DateTime.tryParse((json['analysedAt'] as String?) ?? '') ??
         DateTime.now(),
+    generatedBy: json['generatedBy'] != null
+        ? GeneratedBy.fromJsonString(json['generatedBy'] as String)
+        : GeneratedBy.api,
+  );
+}
+
+/// FoodNutrient model for food analysis results.
+class FoodNutrient {
+  const FoodNutrient({required this.name, required this.amount});
+
+  final String name;
+  final String amount;
+
+  Map<String, dynamic> toJson() => {'name': name, 'amount': amount};
+
+  factory FoodNutrient.fromJson(Map<String, dynamic> json) => FoodNutrient(
+    name: (json['name'] as String?) ?? '',
+    amount: (json['amount'] as String?) ?? '',
   );
 }
 
@@ -331,7 +351,7 @@ class DietSummaryEntry {
   final DietEntry entry;
 }
 
-/// Immutable snapshot of every diet activity recorded up to now.
+/// One saved activity as it appears in the diet summary/export.
 class DietSummary {
   const DietSummary({
     required this.generatedAt,

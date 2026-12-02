@@ -4,9 +4,11 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../state/session_state.dart';
 import '../theme/app_colors.dart';
+import '../widgets/fitness_avatar.dart';
 
 /// Second step of the new-user welcome flow. The name typed here becomes the
 /// profile's display name and is shown on the Home screen after sign-in.
+/// The avatar gender picked alongside the name is stored with the session.
 class NameEntryScreen extends StatefulWidget {
   const NameEntryScreen({super.key});
 
@@ -19,8 +21,11 @@ class _NameEntryScreenState extends State<NameEntryScreen> {
   final FocusNode _nameFocus = FocusNode();
   bool _busy = false;
 
+  /// Avatar gender picked on this step; required before [Next] can proceed.
+  FitnessAvatarGender? _gender;
+
   String get _enteredName => _nameController.text.trim();
-  bool get _canContinue => _enteredName.isNotEmpty && !_busy;
+  bool get _canContinue => _enteredName.isNotEmpty && _gender != null && !_busy;
 
   @override
   void initState() {
@@ -40,6 +45,27 @@ class _NameEntryScreenState extends State<NameEntryScreen> {
 
   void _onNameChanged(String _) => setState(() {});
 
+  /// Two selectable gender options feeding the animated avatar preview.
+  List<Widget> _buildGenderOptions() {
+    return [
+      FitnessGenderOption(
+        optionKey: const Key('gender-male'),
+        icon: Icons.man,
+        label: 'Male',
+        selected: _gender == FitnessAvatarGender.male,
+        onSelected: () => setState(() => _gender = FitnessAvatarGender.male),
+      ),
+      const SizedBox(height: 12),
+      FitnessGenderOption(
+        optionKey: const Key('gender-female'),
+        icon: Icons.woman,
+        label: 'Female',
+        selected: _gender == FitnessAvatarGender.female,
+        onSelected: () => setState(() => _gender = FitnessAvatarGender.female),
+      ),
+    ];
+  }
+
   Future<void> _continue() async {
     if (!_canContinue) return;
     FocusScope.of(context).unfocus();
@@ -49,6 +75,7 @@ class _NameEntryScreenState extends State<NameEntryScreen> {
     final created = await SessionState.signIn(
       SessionKind.newUser,
       name: _enteredName,
+      gender: _gender,
     );
     if (!mounted) return;
     setState(() => _busy = false);
@@ -93,19 +120,11 @@ class _NameEntryScreenState extends State<NameEntryScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const SizedBox(height: 12),
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: AppColors.orangeSoft,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: AppColors.orangeBorder),
-                    ),
-                    child: Icon(
-                      Icons.person_add_alt,
-                      color: AppColors.primaryOrange,
-                      size: 26,
-                    ),
+                  FitnessAvatar(
+                    key: const Key('new-user-avatar'),
+                    gender: _gender ?? FitnessAvatarGender.male,
+                    size: 96,
+                    animate: true,
                   ),
                   const SizedBox(height: 24),
                   Text(
@@ -171,13 +190,15 @@ class _NameEntryScreenState extends State<NameEntryScreen> {
                     ),
                   ),
                   const SizedBox(height: 22),
+                  ..._buildGenderOptions(),
+                  const SizedBox(height: 22),
                   FilledButton(
                     key: const Key('name-next'),
                     onPressed: _canContinue ? _continue : null,
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.primaryOrange,
                       foregroundColor: AppColors.textWhite,
-                      minimumSize: const Size.fromHeight(52),
+                      minimumSize: const Size(0, 52),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
                       ),

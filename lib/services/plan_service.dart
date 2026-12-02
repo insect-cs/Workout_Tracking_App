@@ -1,39 +1,53 @@
-import 'dart:convert';
-
-import 'package:http/http.dart' as http;
-
+import '../ai/ai_generator.dart';
+import '../ai/ai_json.dart';
+import '../ai/ai_mode.dart';
 import '../models/plan_models.dart';
 import '../models/workout_models.dart';
-import 'api_key_service.dart';
+import '../services/local_plan_generator.dart';
 import 'gemini_service.dart' show GeminiException;
 import 'youtube_service.dart';
 
-/// Gemini-backed generator for weekly and single-day training plans. Uses the
-/// active key/endpoint validated in the Keys page; without one a descriptive
-/// [ApiKeyException] is thrown so the UI can prompt the user.
+/// Service for generating training plans via API or local Gemma mode.
 class PlanService {
   /// Generates a plan for [scope] from the collected [details].
+  /// If [generator] is provided, it is used; otherwise the default API generator
+  /// is used. When in [AiMode.local], [LocalPlanGenerator] is used instead.
   static Future<GeneratedPlan> generatePlan({
     required PlanDetails details,
     required PlanScope scope,
+    AiTextGenerator? generator,
   }) async {
-    final config = await ApiKeyStore.instance.requireActiveConfig();
+    // Determine the mode and select the appropriate generator.
+    final mode = generator?.mode ?? AiModeController.instance.mode;
+
+    if (mode == AiMode.local) {
+      // Use the local plan generator which builds a deterministic skeleton
+      // and optionally passes candidates to Gemma for augmentation.
+      final localGen = LocalPlanGenerator();
+      return await localGen.generatePlan(
+        details: details,
+        scope: scope,
+      );
+    }
+
+    // Default: use the Gemini API generator (original behaviour).
+    final gen = generator ?? GeminiApiGenerator();
 
     final isWeekly = scope == PlanScope.week;
     final dayLabel = details.dayLabel ?? 'Day 1';
     final exerciseTypes = details.exerciseTypes.isEmpty
         ? 'No specific preference - choose the most suitable split'
-        : details.exerciseTypes.join(', ');
-    final combination = details.exerciseCombination.trim().isEmpty
-        ? 'None specified - choose freely'
-        : details.exerciseCombination;
+        : details.exerciseTypes.join(' & ');
+    final combination =
+        details.exerciseCombination.trim().isEmpty
+            ? 'None specified - choose freely'
+            : details.exerciseCombination;
     // Neutral label used only if Gemini omits a category/target/focus field.
-    final labelFallback = details.exerciseTypes.isEmpty
-        ? 'General'
-        : details.exerciseTypes.join(', ');
+    final labelFallback =
+        details.exerciseTypes.isEmpty ? 'General' : details.exerciseTypes.join(' & ');
 
     final prompt =
-        '''
+      '''
 You are an expert certified strength and conditioning coach.
 Generate a detailed, safe and realistic training plan from the user's inputs.
 
@@ -73,7 +87,7 @@ Return ONLY a valid JSON object (no markdown, no code fences, no explanation) wi
 }
 
 RULES:
-- Scope is ${isWeekly ? 'a full week' : 'a single day'}. For a full week, return exactly ${details.daysPerWeek} entries for training days plus any rest / light-cardio days needed to cover all 7 days, and use day labels such as "Day 1 - Monday". For a single day, return exactly ONE entry labeled "$dayLabel".
+- Scope is ${isWeekly ? 'a full week' : 'a single day'}. For a full week, return exactly ${details.daysPerWeek} entries for training days plus any rest / light-cardio days needed to cover all 7 days, and use day labels such as "Day 1 - Monday".
 - Build each day primarily from the selected exercise types: $exerciseTypes. Include the "Rest/Light Cardio" option where recovery makes sense.
 - Pair the muscle groups in the Exercise Combination ($combination) in the same sessions. For a single day, train all of those groups in that one workout. For a full week, spread the combination across the training days while keeping the listed groups together where sensible. If no combination was specified, choose an effective split yourself.
 - Only prescribe movements possible with: ${details.equipment}.
@@ -83,86 +97,25 @@ RULES:
 - The JSON must be strictly valid - no trailing commas, no comments.
 ''';
 
-    final requestBody = {
-      'contents': [
-        {
-          'parts': [
-            {'text': prompt},
-          ],
-        },
-      ],
-      'generationConfig': {
-        'temperature': 0.7,
-        'topK': 40,
-        'topP': 0.95,
-        'maxOutputTokens': 4096,
-      },
-    };
+    final AiResult result = await gen.generate(prompt, json: true);
 
-    final uri = Uri.parse(config.generateUrl);
-
-    late final http.Response response;
-    try {
-      response = await http
-          .post(
-            uri,
-            headers: geminiHeaders(config.key),
-            body: jsonEncode(requestBody),
-          )
-          .timeout(const Duration(seconds: 60));
-    } on Exception catch (e) {
-      throw GeminiException('Could not reach Gemini: $e');
-    }
-
-    if (response.statusCode != 200) {
-      Object? errorBody;
-      try {
-        errorBody = jsonDecode(response.body);
-      } catch (_) {
-        errorBody = null;
-      }
-      final message = errorBody is Map<String, dynamic>
-          ? (errorBody['error']?['message'] ?? 'Unknown error from Gemini API')
-          : 'Unknown error from Gemini API';
-      throw GeminiException('API Error ${response.statusCode}: $message');
-    }
-
-    final responseData = jsonDecode(response.body) as Map<String, dynamic>;
-    final candidates = responseData['candidates'] as List<dynamic>?;
-    if (candidates == null || candidates.isEmpty) {
-      throw const GeminiException('No response generated by Gemini.');
-    }
-
-    final content = candidates[0]['content'] as Map<String, dynamic>?;
-    final parts = content?['parts'] as List<dynamic>?;
-    if (parts == null || parts.isEmpty) {
-      throw const GeminiException('Empty content in Gemini response.');
-    }
-
-    var rawText = (parts[0]['text'] as String? ?? '').trim();
-    if (rawText.startsWith('```')) {
-      rawText = rawText.replaceFirst(RegExp(r'^```[a-z]*\n?'), '');
-      rawText = rawText.replaceFirst(RegExp(r'\n?```$'), '');
-      rawText = rawText.trim();
-    }
-
-    Map<String, dynamic> parsed;
-    try {
-      parsed = jsonDecode(rawText) as Map<String, dynamic>;
-    } catch (_) {
-      throw const GeminiException(
-        'Could not parse the plan from Gemini. Please try again.',
+    // The AI generator returns the raw JSON text when [json] is true.
+    final parsed = AiJson.tryDecodeObject(result.text);
+    if (parsed == null) {
+      throw GeminiException(
+        'Could not parse the plan from the AI. Please try again.',
       );
     }
 
     final daysJson = parsed['days'] as List<dynamic>?;
     if (daysJson == null || daysJson.isEmpty) {
-      throw const GeminiException(
+      throw GeminiException(
         'Gemini returned an empty plan. Please try again.',
       );
     }
 
-    final days = daysJson.map((entry) {
+    final days = <PlanDay>[];
+    for (final entry in daysJson) {
       final dayMap = entry as Map<String, dynamic>;
       final exercisesJson = dayMap['exercises'] as List<dynamic>? ?? [];
       final exercises = exercisesJson.map((e) {
@@ -189,12 +142,11 @@ RULES:
         );
       }).toList();
 
-      return PlanDay(
+      days.add(PlanDay(
         label: (dayMap['label'] as String?)?.trim().isNotEmpty == true
             ? dayMap['label'] as String
             : (isWeekly ? 'Training Day' : dayLabel),
-        workoutName:
-            (dayMap['workoutName'] as String?)?.trim().isNotEmpty == true
+        workoutName: (dayMap['workoutName'] as String?)?.trim().isNotEmpty == true
             ? dayMap['workoutName'] as String
             : 'Workout',
         focus: (dayMap['focus'] as String?)?.trim().isNotEmpty == true
@@ -202,13 +154,10 @@ RULES:
             : labelFallback,
         note: (dayMap['note'] as String?) ?? '',
         exercises: exercises,
-      );
-    }).toList();
+      ));
+    }
 
-    // Attach an accurate, playable YouTube demonstration to every generated
-    // exercise. Resolve unique names in parallel so a full week does not pay
-    // the lookup cost repeatedly. Curated matches are instant; unknown ones
-    // are resolved by YouTubeService (with a safe search-URL fallback).
+    // Attach YouTube demonstrations (unchanged logic).
     final pendingNames = <String, String>{};
     for (final day in days) {
       for (final exercise in day.exercises) {
@@ -239,13 +188,7 @@ RULES:
           if (resolved == null || resolved.isEmpty) return exercise;
           return exercise.copyWith(videoUrl: resolved);
         }).toList();
-        days[dayIndex] = PlanDay(
-          label: day.label,
-          workoutName: day.workoutName,
-          focus: day.focus,
-          note: day.note,
-          exercises: withVideos,
-        );
+        days[dayIndex] = day.copyWith(exercises: withVideos);
       }
     }
 

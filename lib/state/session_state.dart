@@ -3,11 +3,51 @@ import 'package:flutter/foundation.dart';
 import '../services/api_key_service.dart';
 import '../services/local_store.dart';
 import '../theme/theme_controller.dart';
+import '../widgets/fitness_avatar.dart';
 import 'diet_state.dart';
 import 'guest_seed.dart';
 import 'workout_state.dart';
 
 enum SessionKind { guest, newUser }
+
+/// Immutable profile snapshot: the persisted username, gender and avatar id.
+///
+/// Two instances exist at runtime: the **saved** profile
+/// ([SessionState.savedProfile]) and the **draft** the profile settings panel
+/// edits before *Save Changes* is pressed.
+@immutable
+class ProfileData {
+  const ProfileData({required this.name, required this.gender, this.avatarId = ''});
+
+  /// Empty draft used before the panel is seeded from the saved profile.
+  static const ProfileData empty = ProfileData(name: '', gender: null);
+
+  final String name;
+  final FitnessAvatarGender? gender;
+
+  /// Selected avatar catalog id; empty means "the gender's default avatar".
+  /// Use [avatar] to resolve it against [gender].
+  final String avatarId;
+
+  /// Concrete avatar style for this profile (falls back to the gender
+  /// default for empty, unknown or legacy ids).
+  FitnessAvatarOption get avatar =>
+      resolveAvatar(avatarId: avatarId, gender: gender);
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProfileData &&
+      other.name == name &&
+      other.gender == gender &&
+      other.avatarId == avatarId;
+
+  @override
+  int get hashCode => Object.hash(name, gender, avatarId);
+
+  @override
+  String toString() =>
+      'ProfileData(name: $name, gender: $gender, avatarId: $avatarId)';
+}
 
 String _storageName(SessionKind kind) => kind == SessionKind.guest
     ? LocalStore.guestNamespace
@@ -34,6 +74,24 @@ abstract final class SessionState {
   /// sign-out and a full app restart.
   static final ValueNotifier<String> displayName = ValueNotifier<String>('');
 
+  /// Gender chosen by a new user via the avatar onboarding step. Null for
+  /// guest sessions and before the user picks one.
+  static final ValueNotifier<FitnessAvatarGender?> gender = ValueNotifier<
+    FitnessAvatarGender?
+  >(null);
+
+  /// Avatar catalog id chosen in profile settings (empty = the gender's
+  /// default avatar). Persisted with the session so it survives a restart.
+  static final ValueNotifier<String> avatarId = ValueNotifier<String>('');
+
+  /// The persisted profile. The settings panel seeds its draft from this and
+  /// an app restart restores it from the encrypted session record.
+  static ProfileData get savedProfile => ProfileData(
+    name: displayName.value,
+    gender: gender.value,
+    avatarId: avatarId.value,
+  );
+
   static Map<String, dynamic>? _session;
 
   static bool get hasSession => _session != null;
@@ -52,14 +110,29 @@ abstract final class SessionState {
     );
     kind.value = restored;
     signedIn.value = _session?['signedIn'] == true;
-    displayName.value = restored == SessionKind.newUser
-        ? (_session?['name'] as String? ?? '')
-        : '';
+    // The stored profile (username + gender + derived avatar) is restored for
+    // every session kind so an app restart always shows the saved profile.
+    displayName.value = _session?['name'] as String? ?? '';
+    FitnessAvatarGender? restoredGender;
+    final genderName = _session?['gender'] as String? ?? '';
+    for (final candidate in FitnessAvatarGender.values) {
+      if (candidate.name == genderName) {
+        restoredGender = candidate;
+        break;
+      }
+    }
+    gender.value = restoredGender;
+    avatarId.value = _session?['avatarId'] as String? ?? '';
   }
 
   /// Creates the only allowed session. Returns false if one already exists.
-  /// [name] is the display name entered by a new user on the welcome page.
-  static Future<bool> signIn(SessionKind selected, {String? name}) async {
+  /// [name] is the display name entered by a new user on the welcome page and
+  /// [gender] is the avatar gender picked on the same step.
+  static Future<bool> signIn(
+    SessionKind selected, {
+    String? name,
+    FitnessAvatarGender? gender,
+  }) async {
     if (_session != null) return false;
 
     final namespace = _storageName(selected);
@@ -83,17 +156,81 @@ abstract final class SessionState {
     final storedName = selected == SessionKind.newUser
         ? (name?.trim() ?? '')
         : '';
+    final storedGender =
+        selected == SessionKind.newUser ? gender : null;
+    // Registration only picks a gender, so the stored avatar is that gender's
+    // default style; it can be changed later in profile settings.
+    final storedAvatarId = storedGender == null
+        ? ''
+        : defaultAvatarFor(storedGender).id;
     _session = {
       'kind': namespace,
       'signedIn': true,
       'name': storedName,
+      'gender': storedGender?.name ?? '',
+      'avatarId': storedAvatarId,
       'createdAt': DateTime.now().toIso8601String(),
     };
     await LocalStore.instance.writeGlobal(LocalStore.sessionKey, _session);
     kind.value = selected;
     displayName.value = storedName;
+    SessionState.gender.value = storedGender;
+    avatarId.value = storedAvatarId;
     signedIn.value = true;
     await LocalStore.instance.flush();
+    return true;
+  }
+
+  /// Persists an edited profile (display name + avatar gender + avatar id)
+  /// chosen in the Home profile settings panel through the encrypted Hive CE
+  /// [LocalStore].
+  ///
+  /// Returns `true` only when the write really landed: the in-memory notifiers
+  /// are updated *after* a verified persist, so callers can keep the settings
+  /// panel open when persistence fails.
+  static Future<bool> updateProfile({
+    String? name,
+    FitnessAvatarGender? gender,
+    String? avatarId,
+  }) async {
+    final nextName = (name ?? displayName.value).trim();
+    final nextGender = gender ?? SessionState.gender.value;
+    // Normalise the avatar against the final gender so a stale or mismatched
+    // id can never be written (unknown ids resolve to the gender default).
+    final nextAvatarId =
+        avatarId ?? SessionState.avatarId.value;
+    final resolvedAvatarId = resolveAvatar(
+      avatarId: nextAvatarId,
+      gender: nextGender,
+    ).id;
+    if (_session != null) {
+      try {
+        _session = {
+          ..._session!,
+          'name': nextName,
+          'gender': nextGender?.name ?? '',
+          'avatarId': nextGender == null ? '' : resolvedAvatarId,
+        };
+        await LocalStore.instance.writeGlobal(LocalStore.sessionKey, _session);
+        await LocalStore.instance.flush();
+        // Read the record back so a silently failed write never counts as a
+        // successful save.
+        final stored = LocalStore.instance.readGlobalMap(LocalStore.sessionKey);
+        if (stored?['name'] != nextName ||
+            stored?['gender'] != (nextGender?.name ?? '') ||
+            stored?['avatarId'] != (nextGender == null ? '' : resolvedAvatarId)) {
+          debugPrint('[SessionState] profile update did not persist');
+          return false;
+        }
+      } catch (error) {
+        debugPrint('[SessionState] profile update failed: $error');
+        return false;
+      }
+    }
+    displayName.value = nextName;
+    SessionState.gender.value = nextGender;
+    SessionState.avatarId.value =
+        nextGender == null ? '' : resolvedAvatarId;
     return true;
   }
 
@@ -118,13 +255,21 @@ abstract final class SessionState {
     LocalStore.instance.setNamespace(_storageName(restored));
     await _reloadAppState(restored);
 
-    final restoredName = restored == SessionKind.newUser
-        ? (saved['name'] as String? ?? '')
-        : '';
+    final restoredName = saved['name'] as String? ?? '';
+    FitnessAvatarGender? restoredGender;
+    final genderName = saved['gender'] as String? ?? '';
+    for (final candidate in FitnessAvatarGender.values) {
+      if (candidate.name == genderName) {
+        restoredGender = candidate;
+        break;
+      }
+    }
     _session = {...saved, 'signedIn': true};
     await LocalStore.instance.writeGlobal(LocalStore.sessionKey, _session);
     kind.value = restored;
     displayName.value = restoredName;
+    gender.value = restoredGender;
+    avatarId.value = saved['avatarId'] as String? ?? '';
     signedIn.value = true;
     await LocalStore.instance.flush();
     return true;
@@ -140,6 +285,8 @@ abstract final class SessionState {
     _session = null;
     kind.value = null;
     displayName.value = '';
+    gender.value = null;
+    avatarId.value = '';
     signedIn.value = false;
     LocalStore.instance.setNamespace(LocalStore.guestNamespace);
     await LocalStore.instance.flush();
@@ -159,6 +306,8 @@ abstract final class SessionState {
     _session = null;
     kind.value = null;
     displayName.value = '';
+    gender.value = null;
+    avatarId.value = '';
     signedIn.value = false;
     LocalStore.instance.setNamespace(LocalStore.guestNamespace);
   }

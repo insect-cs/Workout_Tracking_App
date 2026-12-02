@@ -2,10 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../services/api_key_service.dart';
+import '../ai/local_model_service.dart';
+import '../screens/local_model_screen.dart';
 import '../theme/app_colors.dart';
+import '../ai/ai_mode.dart';
 import 'app_dialog.dart';
 
 /// Shows the key dialog. Returns true when a valid key was stored.
+/// In [AiMode.api] this prompts for a Gemini API key. In [AiMode.local]
+/// it checks whether a local model is available and otherwise opens the
+/// local model setup screen.
 Future<bool?> showApiKeyDialog(BuildContext context) {
   return showDialog<bool>(
     context: context,
@@ -14,14 +20,34 @@ Future<bool?> showApiKeyDialog(BuildContext context) {
   );
 }
 
-/// Gate used by every AI action: if a validated key is already active it does
-/// nothing, otherwise it asks the user for one.
+/// Gate used by every AI action.
+///
+/// - [AiMode.api]: if a validated key is already active it does nothing,
+///   otherwise it asks the user for one (existing behaviour).
+/// - [AiMode.local]: if a local model is available it does nothing;
+///   otherwise it opens the Local Model setup screen.
 Future<bool> ensureAiAccess(BuildContext context) async {
-  await ApiKeyStore.instance.ensureLoaded();
-  if (ApiKeyStore.instance.hasActiveKey) return true;
+  await AiModeController.instance.ensureLoaded();
+  if (AiModeController.instance.mode == AiMode.api) {
+    // Existing behaviour: check for a validated key, otherwise prompt.
+    await ApiKeyStore.instance.ensureLoaded();
+    if (ApiKeyStore.instance.hasActiveKey) return true;
+    if (!context.mounted) return false;
+    final added = await showApiKeyDialog(context);
+    return added ?? false;
+  }
+  // AiMode.local: check for an installed model, otherwise open the Local
+  // Model page.
   if (!context.mounted) return false;
-  final added = await showApiKeyDialog(context);
-  return added ?? false;
+  if (LocalModelService.instance.hasInstalledModel) return true;
+  if (!context.mounted) return false;
+
+  // '/local-model' is registered by MainShell's nested Navigator.
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => const LocalModelScreen()),
+  );
+  if (!context.mounted) return false;
+  return LocalModelService.instance.hasInstalledModel;
 }
 
 class ApiKeyDialog extends StatefulWidget {
@@ -220,8 +246,7 @@ class _ApiKeyDialogState extends State<ApiKeyDialog> {
                                 size: 18,
                               ),
                               tooltip: _obscure ? 'Show key' : 'Hide key',
-                              onPressed: () =>
-                                  setState(() => _obscure = !_obscure),
+                              onPressed: () => setState(() => _obscure = !_obscure),
                             ),
                           ),
                           style: const TextStyle(fontSize: 12),

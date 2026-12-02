@@ -125,8 +125,17 @@ class _WorkoutResultScreenState extends State<WorkoutResultScreen> {
     );
   }
 
-  /// Full-screen loading overlay shown while Gemini API is running.
+  /// Full-screen loading overlay shown while AI generation is running.
   Widget _buildLoadingOverlay() {
+    final isLocal = widget.state.generationMode == 'local';
+    final modelName = widget.state.generationModelName;
+    final title = isLocal
+        ? 'Local model is crafting\nyour workout plan…'
+        : 'Gemini AI is crafting\nyour workout plan…';
+    final poweredBy = isLocal
+        ? 'On-device · ${modelName ?? 'Local Model'}'
+        : 'Powered by Gemini AI';
+
     return Positioned.fill(
       child: Container(
         color: AppColors.background.withValues(alpha: 0.88),
@@ -159,7 +168,7 @@ class _WorkoutResultScreenState extends State<WorkoutResultScreen> {
             ),
             const SizedBox(height: 24),
             Text(
-              'Gemini AI is crafting\nyour workout plan…',
+              title,
               textAlign: TextAlign.center,
               style: GoogleFonts.spaceGrotesk(
                 fontSize: 18,
@@ -183,13 +192,13 @@ class _WorkoutResultScreenState extends State<WorkoutResultScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
-                  Icons.auto_awesome,
+                  isLocal ? Icons.memory : Icons.auto_awesome,
                   color: AppColors.primaryOrange,
                   size: 14,
                 ),
                 const SizedBox(width: 6),
                 Text(
-                  'Powered by Gemini AI',
+                  poweredBy,
                   style: GoogleFonts.spaceGrotesk(
                     fontSize: 11,
                     fontWeight: FontWeight.bold,
@@ -352,33 +361,47 @@ class _WorkoutResultScreenState extends State<WorkoutResultScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppColors.orangeSoft,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.orangeBorder),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.auto_awesome,
-                  color: AppColors.primaryOrange,
-                  size: 12,
+          Builder(
+            builder: (context) {
+              final workout = widget.state.currentWorkout;
+              final isLocal = workout.aiMode == 'local';
+              final label = isLocal
+                  ? 'LOCAL · ${workout.aiModelName ?? 'Local Model'}'
+                  : 'AI GENERATED';
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: AppColors.orangeSoft,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.orangeBorder),
                 ),
-                const SizedBox(width: 4),
-                Text(
-                  'AI GENERATED',
-                  style: GoogleFonts.spaceGrotesk(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primaryOrange,
-                    letterSpacing: 0.8,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isLocal ? Icons.memory : Icons.auto_awesome,
+                      color: AppColors.primaryOrange,
+                      size: 12,
+                    ),
+                    const SizedBox(width: 4),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 170),
+                      child: Text(
+                        label.toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.spaceGrotesk(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primaryOrange,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
         ],
       ),

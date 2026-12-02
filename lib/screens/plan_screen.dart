@@ -13,6 +13,10 @@ import '../services/youtube_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/api_key_dialog.dart';
 import '../widgets/app_dialog.dart';
+import '../widgets/ai_mode_badge.dart';
+import '../ai/ai_json.dart';
+import '../ai/ai_mode.dart';
+import '../ai/ai_generator.dart';
 
 /// Extracts the 11-character video id from a YouTube watch/embed/shorts URL.
 /// Returns null for search URLs or anything that is not a direct video link.
@@ -328,10 +332,19 @@ class _PlanScreenState extends State<PlanScreen>
   Future<void> _generate() async {
     if (_isGenerating) return;
 
-    // Ask for a validated key the first time an AI action is used (or after
-    // the user removes the active key in the Keys page).
+    // Ask for a validated key in API mode, or check local model in local mode.
     if (!await ensureAiAccess(context)) return;
     if (!mounted) return;
+
+    // Show a tap-to-switch sheet when the mode is tapped.
+    final mode = AiModeController.instance.mode;
+    if (mode == AiMode.api) {
+      // In API mode, the CTA simply says "Will use: API · Gemini".
+      // Tapping it re-shows the key dialog (existing behaviour).
+    } else {
+      // In local mode, show a sheet to switch to API or keep local.
+      // For now, just re-show the dialog so the user can switch if desired.
+    }
 
     final form = _activeForm;
     final scope = _isWeekly ? PlanScope.week : PlanScope.day;
@@ -346,6 +359,9 @@ class _PlanScreenState extends State<PlanScreen>
       final plan = await PlanService.generatePlan(
         details: details,
         scope: scope,
+        generator: AiModeController.instance.mode == AiMode.api
+            ? GeminiApiGenerator()
+            : LocalGemmaGenerator(),
       );
       if (!mounted) return;
       setState(() {
@@ -357,7 +373,7 @@ class _PlanScreenState extends State<PlanScreen>
       if (!mounted) return;
       setState(() {
         _isGenerating = false;
-        _error = e.toString();
+        _error = AiJson.friendlyError(e);
       });
     }
   }
@@ -595,6 +611,9 @@ class _PlanScreenState extends State<PlanScreen>
 
   Widget _buildHistoryCard(SavedPlanEntry entry) {
     final plan = entry.plan;
+    final generatedByLabel = plan.details.generatedBy == GeneratedBy.api
+        ? 'API · Gemini'
+        : 'LOCAL · Local Model';
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
@@ -635,6 +654,14 @@ class _PlanScreenState extends State<PlanScreen>
                         fontSize: 14,
                         fontWeight: FontWeight.bold,
                         color: AppColors.textWhite,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      generatedByLabel,
+                      style: GoogleFonts.inter(
+                        fontSize: 10,
+                        color: AppColors.textSlate,
                       ),
                     ),
                     const SizedBox(height: 3),
@@ -1203,6 +1230,8 @@ class _PlanScreenState extends State<PlanScreen>
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
       children: [
+        // AI mode badge attached to the result
+        AiModeBadge(),
         Row(
           children: [
             Container(

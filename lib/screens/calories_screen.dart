@@ -8,8 +8,9 @@ import '../services/calorie_history_service.dart';
 import '../services/calories_service.dart';
 import '../services/local_store.dart';
 import '../theme/app_colors.dart';
+import '../ai/ai_json.dart';
 import '../widgets/api_key_dialog.dart';
-import '../widgets/app_dialog.dart';
+import '../widgets/ai_mode_badge.dart';
 
 class _CalorieFormData {
   _CalorieFormData();
@@ -24,6 +25,7 @@ class _CalorieFormData {
 
   String gender = 'Male';
   String activity = CalorieMath.activityLevels.first;
+  String primaryGoal = PrimaryGoal.fatLoss;
 
   void dispose() {
     ageController.dispose();
@@ -37,6 +39,7 @@ class _CalorieFormData {
     'weight': weightController.text,
     'gender': gender,
     'activity': activity,
+    'primaryGoal': primaryGoal,
   };
 
   void applyJson(Map<String, dynamic> json) {
@@ -47,6 +50,8 @@ class _CalorieFormData {
         (json['weight'] as String?) ?? weightController.text;
     gender = (json['gender'] as String?) ?? gender;
     activity = (json['activity'] as String?) ?? activity;
+    final savedGoal = json['primaryGoal'] as String?;
+    if (savedGoal != null) primaryGoal = PrimaryGoal.normalize(savedGoal);
   }
 }
 
@@ -227,43 +232,6 @@ class _CaloriesScreenState extends State<CaloriesScreen>
     _persistResults();
   }
 
-  Future<void> _confirmDeleteSavedEntry(SavedCalorieEntry entry) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AppDialog(
-        backgroundColor: AppColors.cardSurface,
-        title: Text(
-          'Delete saved response?',
-          style: GoogleFonts.spaceGrotesk(
-            fontWeight: FontWeight.bold,
-            color: AppColors.textWhite,
-          ),
-        ),
-        content: Text(
-          '“${entry.title}” will be removed from History.',
-          style: GoogleFonts.inter(color: AppColors.textSlate),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-
-    await CalorieHistoryStore.remove(entry.id);
-    if (!mounted) return;
-    setState(() {
-      _history = _history.where((saved) => saved.id != entry.id).toList();
-    });
-  }
-
   @override
   void dispose() {
     _tabController.dispose();
@@ -309,6 +277,7 @@ class _CaloriesScreenState extends State<CaloriesScreen>
       heightCm: height,
       weightKg: weight,
       activity: _form.activity,
+      primaryGoal: _isWeekly ? _form.primaryGoal : PrimaryGoal.maintenance,
     );
 
     setState(() {
@@ -340,7 +309,7 @@ class _CaloriesScreenState extends State<CaloriesScreen>
       if (!mounted) return;
       setState(() {
         _isGenerating = false;
-        _error = e.toString();
+        _error = AiJson.friendlyError(e);
       });
     }
   }
@@ -580,6 +549,13 @@ class _CaloriesScreenState extends State<CaloriesScreen>
   }
 
   Widget _buildHistoryCard(SavedCalorieEntry entry) {
+    final generatedByLabel = entry.isWeekly
+        ? (_weeklyResult != null && _weeklyResult!.generatedBy == GeneratedBy.local
+            ? 'LOCAL · Local Model'
+            : 'API · Gemini')
+        : (_bmiResult != null && _bmiResult!.generatedBy == GeneratedBy.local
+            ? 'LOCAL · Local Model'
+            : 'API · Gemini');
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
@@ -624,37 +600,16 @@ class _CaloriesScreenState extends State<CaloriesScreen>
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      entry.isWeekly ? 'Weekly estimate' : 'BMI calculation',
+                      generatedByLabel,
                       style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primaryOrange,
+                        fontSize: 10,
+                        color: AppColors.textSlate,
                       ),
                     ),
                   ],
                 ),
               ),
-              IconButton(
-                onPressed: () => _confirmDeleteSavedEntry(entry),
-                tooltip: 'Delete saved response',
-                icon: Icon(
-                  Icons.delete_outline,
-                  color: AppColors.rose,
-                  size: 20,
-                ),
-              ),
             ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            entry.preview,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.inter(
-              fontSize: 11,
-              color: AppColors.textSlate,
-              height: 1.4,
-            ),
           ),
           const SizedBox(height: 8),
           Text(
@@ -718,6 +673,8 @@ class _CaloriesScreenState extends State<CaloriesScreen>
         if (showActivity) ...[
           const SizedBox(height: 18),
           _buildActivitySection(),
+          const SizedBox(height: 18),
+          _buildPrimaryGoalSection(),
         ],
         const SizedBox(height: 24),
       ],
@@ -751,8 +708,8 @@ class _CaloriesScreenState extends State<CaloriesScreen>
           Expanded(
             child: Text(
               showActivity
-                  ? 'Gemini will estimate your daily and weekly maintenance '
-                        'calories from your profile and activity level.'
+                  ? 'Gemini will estimate your daily and weekly calories from '
+                        'your profile, activity level and primary goal.'
                   : 'Gemini will interpret your BMI and suggest a healthy '
                         'weight range based on your profile.',
               style: GoogleFonts.inter(
@@ -878,6 +835,29 @@ class _CaloriesScreenState extends State<CaloriesScreen>
           onChanged: (value) {
             if (value != null) {
               setState(() => _form.activity = value);
+              _persistForm();
+            }
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPrimaryGoalSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionLabel('PRIMARY GOAL'),
+        const SizedBox(height: 8),
+        SegmentedButton<String>(
+          segments: [
+            for (final goal in PrimaryGoal.choices)
+              ButtonSegment<String>(value: goal, label: Text(goal)),
+          ],
+          selected: {_form.primaryGoal},
+          onSelectionChanged: (selection) {
+            if (selection.isNotEmpty) {
+              setState(() => _form.primaryGoal = selection.first);
               _persistForm();
             }
           },
@@ -1084,6 +1064,8 @@ class _CaloriesScreenState extends State<CaloriesScreen>
       badge: 'WEEKLY ESTIMATE',
       isWeekly: true,
       children: [
+        // AI mode badge
+        AiModeBadge(),
         const SizedBox(height: 8),
         Text(
           'Your Calorie Estimate',
@@ -1105,6 +1087,39 @@ class _CaloriesScreenState extends State<CaloriesScreen>
           ),
         ],
         const SizedBox(height: 16),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppColors.cardSurface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.flag_outlined, color: AppColors.primaryOrange, size: 18),
+              const SizedBox(width: 8),
+              Text(
+                'PRIMARY GOAL',
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textSlate,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                result.primaryGoal,
+                style: GoogleFonts.spaceGrotesk(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  color: AppColors.textWhite,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
         Row(
           children: [
             Expanded(child: _statCard('BMR', '${result.bmr}', 'kcal/day')),
@@ -1217,6 +1232,8 @@ class _CaloriesScreenState extends State<CaloriesScreen>
       badge: 'BMI RESULT',
       isWeekly: false,
       children: [
+        // AI mode badge
+        AiModeBadge(),
         const SizedBox(height: 16),
         Row(
           children: [

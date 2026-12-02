@@ -4,6 +4,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../models/diet_models.dart';
+import 'export_charts.dart';
 import 'export_service.dart';
 
 /// Builds and saves the Diet summary (everything tracked up to now) as CSV or
@@ -64,6 +65,23 @@ class DietExportService {
         '${entry.type.name},${_csvCell(entry.label)},'
         '${_csvCell(entry.detail)},${entry.quantityUnit ?? ''},'
         '${entry.calories},${entry.waterMl},${entry.sleepMinutes}',
+      );
+    }
+
+    sb.writeln();
+
+    sb.writeln('GRAPH DATA (10-cell bars scaled to each daily goal)');
+    sb.writeln(
+      'Date,Calories,Calories bar,Water (ml),Water bar,Sleep,Sleep bar',
+    );
+    for (final day in data.days) {
+      sb.writeln(
+        '${_date(day.date)},${day.caloriesConsumed},'
+        '${ExportCharts.sparkline(day.caloriesConsumed.toDouble(), day.calorieGoal.toDouble())},'
+        '${day.waterConsumedMl},'
+        '${ExportCharts.sparkline(day.waterConsumedMl.toDouble(), day.waterGoalMl.toDouble())},'
+        '${_csvCell(_fmtSleep(day.sleepMinutes))},'
+        '${ExportCharts.sparkline(day.sleepMinutes.toDouble(), day.restGoalMinutes.toDouble())}',
       );
     }
 
@@ -166,6 +184,74 @@ class DietExportService {
             'Sleep/rest goal',
             '50%+',
           ], dailyRows),
+          pw.SizedBox(height: 14),
+          pw.Text(
+            'Daily Progress Graphs',
+            style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 4),
+          pw.Text(
+            'Coloured bar = actual, grey bar = goal',
+            style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
+          ),
+          pw.SizedBox(height: 8),
+          if (data.days.isEmpty)
+            pw.Text(
+              'No daily data available for graphs.',
+              style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600),
+            )
+          else ...[
+            pw.Text(
+              'Calories (kcal eaten vs goal)',
+              style: pw.TextStyle(
+                fontSize: 10,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+            pw.SizedBox(height: 4),
+            ExportCharts.groupedBarChart([
+              for (final day in data.days)
+                (
+                  label: _date(day.date),
+                  actual: day.caloriesConsumed.toDouble(),
+                  target: day.calorieGoal.toDouble(),
+                ),
+            ]),
+            pw.SizedBox(height: 14),
+            pw.Text(
+              'Water (ml drunk vs goal)',
+              style: pw.TextStyle(
+                fontSize: 10,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+            pw.SizedBox(height: 4),
+            ExportCharts.groupedBarChart([
+              for (final day in data.days)
+                (
+                  label: _date(day.date),
+                  actual: day.waterConsumedMl.toDouble(),
+                  target: day.waterGoalMl.toDouble(),
+                ),
+            ]),
+            pw.SizedBox(height: 14),
+            pw.Text(
+              'Sleep (minutes tracked vs goal)',
+              style: pw.TextStyle(
+                fontSize: 10,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+            pw.SizedBox(height: 4),
+            ExportCharts.groupedBarChart([
+              for (final day in data.days)
+                (
+                  label: _date(day.date),
+                  actual: day.sleepMinutes.toDouble(),
+                  target: day.restGoalMinutes.toDouble(),
+                ),
+            ]),
+          ],
           pw.SizedBox(height: 14),
           pw.Text(
             'Activity Log',

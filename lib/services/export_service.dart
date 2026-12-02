@@ -9,6 +9,7 @@ import 'package:pdf/widgets.dart' as pw;
 import '../models/workout_models.dart';
 import '../web/file_downloader.dart';
 import 'download_saver.dart';
+import 'export_charts.dart';
 
 /// One aggregate data point of the progress graph (a time bin/column).
 typedef GraphPoint = ({String label, double value});
@@ -110,6 +111,30 @@ class ExportService {
           '${set.reps},${set.durationSeconds},${set.restSeconds}',
         );
       }
+    }
+
+    sb.writeln();
+
+    sb.writeln('GRAPH DATA (10-cell bars alongside the tables above)');
+    final maxVolume = data.overallPoints.fold<double>(
+      0,
+      (current, point) => point.value > current ? point.value : current,
+    );
+    sb.writeln('Overall volume bars scaled to the largest period');
+    sb.writeln('Period,Volume (kg),Volume bar');
+    for (final point in data.overallPoints) {
+      sb.writeln(
+        '${_csvCell(point.label)},${point.value.toStringAsFixed(1)},'
+        '${ExportCharts.sparklineRatio(maxVolume > 0 ? point.value / maxVolume : 0)}',
+      );
+    }
+    sb.writeln('Category share bars scaled to 100%');
+    sb.writeln('Category,Share (%),Share bar');
+    for (final point in data.categoryPoints) {
+      sb.writeln(
+        '${_csvCell(point.category)},${point.percentage.toStringAsFixed(1)},'
+        '${ExportCharts.sparklineRatio(point.percentage / 100)}',
+      );
     }
 
     return sb.toString();
@@ -216,6 +241,20 @@ class ExportService {
             headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
             border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
           ),
+          pw.SizedBox(height: 8),
+          pw.Text(
+            'Overall Progress Graph (volume kg per period)',
+            style: pw.TextStyle(
+              fontSize: 10,
+              fontWeight: pw.FontWeight.bold,
+            ),
+          ),
+          pw.SizedBox(height: 4),
+          ExportCharts.barChart(
+            data.overallPoints
+                .map((p) => (label: p.label, value: p.value))
+                .toList(),
+          ),
           pw.SizedBox(height: 14),
           pw.Text(
             'Category-Wise Distribution',
@@ -227,6 +266,21 @@ class ExportService {
             data: categoryRows,
             headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold),
             border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
+          ),
+          pw.SizedBox(height: 8),
+          pw.Text(
+            'Category Share Graph (%)',
+            style: pw.TextStyle(
+              fontSize: 10,
+              fontWeight: pw.FontWeight.bold,
+            ),
+          ),
+          pw.SizedBox(height: 4),
+          ExportCharts.barChart(
+            data.categoryPoints
+                .map((c) => (label: c.category, value: c.percentage))
+                .toList(),
+            color: PdfColors.teal,
           ),
           pw.SizedBox(height: 14),
           pw.Text(

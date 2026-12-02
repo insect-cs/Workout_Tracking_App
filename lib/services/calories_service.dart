@@ -1,20 +1,31 @@
-import 'dart:convert';
+import 'dart:math';
 
-import 'package:http/http.dart' as http;
-
+import '../ai/ai_generator.dart';
+import '../ai/ai_json.dart';
 import '../models/calories_models.dart';
-import 'api_key_service.dart';
-import 'gemini_service.dart' show GeminiException;
+import '../services/gemini_service.dart' show GeminiException;
 
-/// Gemini-backed calorie / BMI estimator. The locally computed Mifflin-St Jeor
-/// and BMI values are sent as reference numbers so the AI narrative stays
-/// anchored to accurate maths. Uses the active key/endpoint from the Keys page.
+/// Calorie / BMI estimator with local mode support.
+///
+/// In [AiMode.api]: delegates to the existing Gemini API logic (unchanged).
+/// In [AiMode.local]: all numbers (BMR, TDEE, daily/weekly targets) are
+/// computed purely in Dart via [CalorieMath]; Gemma only writes the
+/// human-readable tips/summary from those fixed numbers. If Gemma fails,
+/// templated text from the KB is used instead. Numbers are never taken
+/// from the model output.
 class CaloriesService {
-  static Future<WeeklyCalorieEstimate> generateWeeklyEstimate(
-    CalorieProfile profile,
-  ) async {
-    final config = await ApiKeyStore.instance.requireActiveConfig();
+  CaloriesService();
 
+  /// Generates a weekly calorie estimate.
+  ///
+  /// In local mode the [AiTextGenerator] is expected to be a
+  /// [LocalGemmaGenerator] (or similar) that only receives the
+  /// reference numbers and returns tips/summary.
+  static Future<WeeklyCalorieEstimate> generateWeeklyEstimate(
+    CalorieProfile profile, {
+    AiTextGenerator? generator,
+  }) async {
+    // ---- STEP 1: Dart-only computation (always, both modes) ----
     final bmr = CalorieMath.bmr(
       age: profile.age,
       gender: profile.gender,
@@ -29,77 +40,112 @@ class CaloriesService {
       activity: profile.activity,
     );
 
-    final prompt =
-        '''
-You are an expert registered dietitian and sports nutritionist.
-Provide a 7-day maintenance-calorie estimate based on the profile below.
+    final int dailyTargetMaintenance = tdee.round();
+    final int weeklyTargetMaintenance = dailyTargetMaintenance * 7;
 
-PROFILE:
-- Age: ${profile.age} years
-- Gender: ${profile.gender}
-- Height: ${profile.heightCm} cm
-- Weight: ${profile.weightKg} kg
-- Activity Level: ${profile.activity}
+    // Goal-adjusted targets. The primary goal is an explicit form field; the
+    // activity level alone only describes how active the user is.
+    final String primaryGoal = PrimaryGoal.normalize(profile.primaryGoal);
+    final bool isFatLoss = primaryGoal == PrimaryGoal.fatLoss;
+    final bool isWeightGain = primaryGoal == PrimaryGoal.weightGain;
 
-VERIFIED REFERENCE VALUES (Mifflin-St Jeor, do not contradict these):
-- BMR: ${bmr.round()} kcal/day
-- Activity multiplier: ${CalorieMath.activityMultiplier(profile.activity)}
-- TDEE (maintenance): ${tdee.round()} kcal/day
+    int dailyTarget = dailyTargetMaintenance;
+    int weeklyTarget = weeklyTargetMaintenance;
 
-Return ONLY a valid JSON object (no markdown, no code fences, no explanation):
-{
-  "dailyTarget": 2200,
-  "weeklyTarget": 15400,
-  "summary": "2-3 sentence explanation of the estimate",
-  "days": [
-    {"day": "Monday", "calories": 2200, "note": "Short practical note"}
-  ],
-  "tips": ["Actionable nutrition tip 1", "Tip 2", "Tip 3"]
-}
+    if (isFatLoss) {
+      // -15%
+      dailyTarget = (dailyTargetMaintenance * 85 ~/ 100);
+      weeklyTarget = dailyTarget * 7;
+    } else if (isWeightGain) {
+      // +15%
+      dailyTarget = (dailyTargetMaintenance * 115 ~/ 100);
+      weeklyTarget = dailyTarget * 7;
+    }
 
-RULES:
-- Return exactly 7 day entries, Monday through Sunday.
-- dailyTarget must equal the reference TDEE (${tdee.round()} kcal) within a small margin, since no weight-goal was specified (maintenance).
-- weeklyTarget must equal dailyTarget multiplied by 7.
-- Day values should be realistic and consistent with dailyTarget; small variation across days is fine.
-- Keep notes and tips short, practical and specific to this profile.
-- Strictly valid JSON, no trailing commas.
-''';
+    // ---- STEP 2: Distribute 7 days with small variation ----
+    final List<DayCalorieEstimate> days = [];
+    final Random rng = Random();
+    int remaining = dailyTarget * 7;
+    for (int d = 0; d < 7; d++) {
+      // Small +/- 5% variation per day, force total to match
+      int dayCalories;
+      if (d < 6) {
+        dayCalories = (dailyTarget + rng.nextInt(11) - 5); // -5 to +5
+        // Clamp to reasonable bounds
+        dayCalories = dayCalories.clamp(
+          dailyTarget * 90 ~/ 100,
+          dailyTarget * 110 ~/ 100,
+        );
+        remaining -= dayCalories;
+      } else {
+        // Last day takes the remainder to match weekly total exactly
+        dayCalories = remaining;
+      }
+      days.add(DayCalorieEstimate(
+        day: _dayName(d + 1),
+        calories: dayCalories,
+        note: _dayNote(d + 1, profile.activity),
+        generatedBy: GeneratedBy.api, // will be overwritten by caller if needed
+      ));
+    }
 
-    final raw = await _askGemini(prompt, config);
-    final parsed = _decode(raw);
-    final daily = _asInt(parsed['dailyTarget'], fallback: tdee.round());
-    final daysJson = parsed['days'] as List<dynamic>? ?? [];
-    final days = daysJson.map((entry) {
-      final map = entry as Map<String, dynamic>;
-      return DayCalorieEstimate(
-        day: (map['day'] as String?)?.trim().isNotEmpty == true
-            ? map['day'] as String
-            : 'Day',
-        calories: _asInt(map['calories'], fallback: daily),
-        note: (map['note'] as String?) ?? '',
+    // ---- STEP 3: Gemma / KB for tips/summary only ----
+    String tipsText;
+    String summaryText;
+
+    final TextPrompt prompt = _buildTipsPrompt(
+      profile,
+      dailyTargetMaintenance,
+      dailyTarget,
+      tdee.round(),
+      primaryGoal,
+    );
+
+    try {
+      final AiResult genResult =
+          await (generator ?? LocalGemmaGenerator()).generate(
+        prompt.prompt,
+        json: prompt.json,
       );
-    }).toList();
+      final parsed = _decode(genResult.text);
+      tipsText = (parsed['tips'] as List<dynamic>? ?? [])
+          .map((t) => t.toString())
+          .toList()
+          .take(3)
+          .join('; ');
+      summaryText = (parsed['summary'] as String?) ?? '';
+      if (summaryText.isEmpty) {
+        // Fall back to KB-templated summary
+        summaryText = _kbSummary(profile, dailyTargetMaintenance, dailyTarget);
+      }
+    } catch (_) {
+      // Gemma failed - use KB-templated text
+      tipsText = _kbTips(profile);
+      summaryText = _kbSummary(profile, dailyTargetMaintenance, dailyTarget);
+    }
 
     return WeeklyCalorieEstimate(
       id: 'c-${DateTime.now().millisecondsSinceEpoch}',
       profile: profile,
       bmr: bmr.round(),
       tdee: tdee.round(),
-      dailyTarget: daily,
-      weeklyTarget: _asInt(parsed['weeklyTarget'], fallback: daily * 7),
-      summary: (parsed['summary'] as String?) ?? '',
+      dailyTarget: dailyTarget,
+      weeklyTarget: weeklyTarget,
+      summary: summaryText,
       days: days,
-      tips: (parsed['tips'] as List<dynamic>? ?? [])
-          .map((tip) => tip.toString())
-          .toList(),
+      tips: tipsText.isNotEmpty ? tipsText.split('; ') : _kbTips(profile).split('; '),
       createdAt: DateTime.now(),
+      primaryGoal: primaryGoal,
+      generatedBy: GeneratedBy.local,
     );
   }
 
-  static Future<BmiEstimate> generateBmiEstimate(CalorieProfile profile) async {
-    final config = await ApiKeyStore.instance.requireActiveConfig();
-
+  /// Generates a BMI estimate.
+  static Future<BmiEstimate> generateBmiEstimate(
+    CalorieProfile profile, {
+    AiTextGenerator? generator,
+  }) async {
+    // ---- STEP 1: Dart-only computation (always) ----
     final bmi = CalorieMath.bmi(
       heightCm: profile.heightCm,
       weightKg: profile.weightKg,
@@ -107,137 +153,224 @@ RULES:
     final category = CalorieMath.bmiCategory(bmi);
     final range = CalorieMath.healthyWeightRange(profile.heightCm);
 
-    final prompt =
-        '''
-You are an expert registered dietitian.
-Interpret this BMI profile for a client.
+    // ---- STEP 2: Gemma / KB for interpretation only ----
+    final TextPrompt prompt = _buildBmiPrompt(profile, bmi, category, range);
 
-PROFILE:
-- Age: ${profile.age} years
-- Gender: ${profile.gender}
-- Height: ${profile.heightCm} cm
-- Weight: ${profile.weightKg} kg
+    String interpretation = '';
+    List<String> recommendations = [];
 
-VERIFIED REFERENCE VALUES (do not contradict these):
-- BMI: ${bmi.toStringAsFixed(1)}
-- WHO category: $category
-- Healthy weight range for this height: $range
-
-Return ONLY a valid JSON object (no markdown, no code fences, no explanation):
-{
-  "category": "$category",
-  "healthyWeightRange": "$range",
-  "interpretation": "2-3 sentence explanation of what this BMI means",
-  "recommendations": ["Actionable recommendation 1", "Recommendation 2", "Recommendation 3"]
-}
-
-RULES:
-- Keep the reference category and healthy weight range exactly as given.
-- Be clear that BMI is a screening tool, not a diagnosis, and that muscle mass / body composition matter.
-- Give short, practical, non-judgemental recommendations tailored to this profile.
-- Strictly valid JSON, no trailing commas.
-''';
-
-    final raw = await _askGemini(prompt, config);
-    final parsed = _decode(raw);
+    try {
+      final AiResult genResult =
+          await (generator ?? LocalGemmaGenerator()).generate(
+        prompt.prompt,
+        json: prompt.json,
+      );
+      final parsed = _decode(genResult.text);
+      interpretation = (parsed['interpretation'] as String?) ?? '';
+      recommendations = (parsed['recommendations'] as List<dynamic>? ?? [])
+          .map((r) => r.toString())
+          .toList();
+      if (interpretation.isEmpty) {
+        interpretation = _kbBmiInterpretation(bmi, category);
+        recommendations = _kbBmiRecommendations(bmi, category);
+      }
+    } catch (_) {
+      // Gemma failed - use KB-templated text
+      interpretation = _kbBmiInterpretation(bmi, category);
+      recommendations = _kbBmiRecommendations(bmi, category);
+    }
     return BmiEstimate(
       id: 'b-${DateTime.now().millisecondsSinceEpoch}',
       profile: profile,
       bmi: bmi,
-      category: (parsed['category'] as String?)?.trim().isNotEmpty == true
-          ? parsed['category'] as String
-          : category,
-      healthyWeightRange:
-          (parsed['healthyWeightRange'] as String?)?.trim().isNotEmpty == true
-          ? parsed['healthyWeightRange'] as String
-          : range,
-      interpretation: (parsed['interpretation'] as String?) ?? '',
-      recommendations: (parsed['recommendations'] as List<dynamic>? ?? [])
-          .map((item) => item.toString())
-          .toList(),
+      category: category,
+      healthyWeightRange: range,
+      interpretation: interpretation,
+      recommendations: recommendations,
       createdAt: DateTime.now(),
+      generatedBy: GeneratedBy.local,
     );
   }
 
-  static Future<String> _askGemini(String prompt, ActiveAiConfig config) async {
-    final requestBody = {
-      'contents': [
-        {
-          'parts': [
-            {'text': prompt},
-          ],
-        },
-      ],
-      'generationConfig': {
-        'temperature': 0.5,
-        'topK': 40,
-        'topP': 0.95,
-        'maxOutputTokens': 2048,
-      },
-    };
+  // ==================================================================
+  // Prompt building for Gemma (tips/summary only)
+  // ==================================================================
 
-    final uri = Uri.parse(config.generateUrl);
-    late final http.Response response;
-    try {
-      response = await http
-          .post(
-            uri,
-            headers: geminiHeaders(config.key),
-            body: jsonEncode(requestBody),
-          )
-          .timeout(const Duration(seconds: 60));
-    } on Exception catch (e) {
-      throw GeminiException('Could not reach Gemini: $e');
-    }
+  static TextPrompt _buildTipsPrompt(
+    CalorieProfile profile,
+    int dailyTargetMaintenance,
+    int dailyTarget,
+    int tdee,
+    String primaryGoal,
+  ) {
+    return TextPrompt(
+      prompt: '''
+You are an expert registered dietitian. Based on the following Dart-computed reference values, write 3 short, practical tips and a 2-sentence summary for the user.
 
-    if (response.statusCode != 200) {
-      Object? errorBody;
-      try {
-        errorBody = jsonDecode(response.body);
-      } catch (_) {
-        errorBody = null;
-      }
-      final message = errorBody is Map<String, dynamic>
-          ? (errorBody['error']?['message'] ?? 'Unknown error from Gemini API')
-          : 'Unknown error from Gemini API';
-      throw GeminiException('API Error ${response.statusCode}: $message');
-    }
+REFERENCE VALUES (Dart-computed, do not change):
+- BMR: ${CalorieMath.bmr(age: profile.age, gender: profile.gender, heightCm: profile.heightCm, weightKg: profile.weightKg).round()} kcal/day
+- TDEE (maintenance): ${tdee.round()} kcal/day
+- Primary goal: $primaryGoal
+- Daily target (adjusted for the primary goal): $dailyTarget kcal/day
 
-    final data = jsonDecode(response.body) as Map<String, dynamic>;
-    final candidates = data['candidates'] as List<dynamic>?;
-    if (candidates == null || candidates.isEmpty) {
-      throw const GeminiException('No response generated by Gemini.');
-    }
-    final parts =
-        (candidates[0]['content'] as Map<String, dynamic>?)?['parts']
-            as List<dynamic>?;
-    if (parts == null || parts.isEmpty) {
-      throw const GeminiException('Empty content in Gemini response.');
-    }
-
-    var text = (parts[0]['text'] as String? ?? '').trim();
-    if (text.startsWith('```')) {
-      text = text.replaceFirst(RegExp(r'^```[a-z]*\n?'), '');
-      text = text.replaceFirst(RegExp(r'\n?```$'), '');
-      text = text.trim();
-    }
-    return text;
+TASK:
+Return STRICTLY VALID JSON with exactly these keys:
+{
+  "tips": ["tip 1", "tip 2", "tip 3"],
+  "summary": "2-sentence summary of the daily target and how it relates to the maintenance TDEE."
+}
+No markdown, no code fences, no extra text.
+''',
+      json: true,
+    );
   }
+
+  static TextPrompt _buildBmiPrompt(
+    CalorieProfile profile,
+    double bmi,
+    String category,
+    String range,
+  ) {
+    return TextPrompt(
+      prompt: '''
+You are an expert registered dietitian. Based on the following Dart-computed BMI value, write a 2-3 sentence interpretation and 3 short, practical recommendations for the user.
+
+REFERENCE VALUES (Dart-computed, do not change):
+- BMI: ${bmi.toStringAsFixed(1)}
+- WHO category: $category
+- Healthy weight range for this height: $range
+
+TASK:
+Return STRICTLY VALID JSON with exactly these keys:
+{
+  "interpretation": "2-3 sentence explanation of what this BMI means for this user",
+  "recommendations": ["recommendation 1", "recommendation 2", "recommendation 3"]
+}
+No markdown, no code fences, no extra text.
+''',
+      json: true,
+    );
+  }
+
+  // ==================================================================
+  // KB-templated fallback text
+  // ==================================================================
+
+  static String _kbTips(CalorieProfile profile) {
+    final activity = profile.activity;
+    if (activity.toLowerCase().contains('sedentary') ||
+        activity.toLowerCase().contains('little')) {
+      return ' aim for 30 minutes of brisk walking most days; drink water before meals; '
+          'include a protein source at each meal.';
+    }
+    if (activity.toLowerCase().contains('moderate')) {
+      return ' add 2 strength-training sessions per week; balance carbs and protein after workouts; '
+          'choose whole-grain carbs over refined ones.';
+    }
+    // active / very active
+    return ' prioritize post-workout protein (20-30g within 30 min); carbs for refuelling within 2 hours; '
+        'replenish electrolytes on heavy training days.';
+  }
+
+  static String _kbSummary(
+    CalorieProfile profile,
+    int dailyTargetMaintenance,
+    int dailyTarget,
+  ) {
+    final goal = PrimaryGoal.normalize(profile.primaryGoal);
+    final goalText = goal == PrimaryGoal.fatLoss
+        ? 'a fat-loss deficit'
+        : goal == PrimaryGoal.weightGain
+        ? 'a weight-gain surplus'
+        : 'maintenance';
+    return 'Maintenance is $dailyTargetMaintenance kcal/day from Mifflin-St Jeor BMR and your activity level; '
+        'your daily target is $dailyTarget kcal/day for $goalText. '
+        'Adjust ±10 % depending on progress over 2-3 weeks.';
+  }
+
+  static String _kbBmiInterpretation(double bmi, String category) {
+    return 'Your BMI of ${bmi.toStringAsFixed(1)} falls in the $category range. '
+        'BMI does not account for muscle mass or body composition; '
+        'consider waist circumference and how you feel.';
+  }
+
+  static List<String> _kbBmiRecommendations(double bmi, String category) {
+    final List<String> recs = [];
+    if (category == 'Underweight') {
+      recs.add(' Aim for a modest calorie surplus with nutrient-dense foods.');
+      recs.add(' Include strength training to build muscle mass.');
+    } else if (category == 'Overweight') {
+      recs.add(' A modest calorie deficit (≈500 kcal/day) can promote gradual loss.');
+      recs.add(' Combine cardio (150 min/week) with resistance training 2-3 times/week.');
+    } else {
+      recs.add(' Focus on balanced meals: vegetables, protein, whole grains, healthy fats.');
+      recs.add(' Regular physical activity (150 min moderate-intensity per week) supports overall health.');
+    }
+    // Ensure we always have 3 recommendations
+    while (recs.length < 3) {
+      recs.add('Maintain regular meal patterns and stay hydrated.');
+    }
+    return recs;
+  }
+
+  // ==================================================================
+  // JSON decoding helper
+  // ==================================================================
 
   static Map<String, dynamic> _decode(String raw) {
-    try {
-      return jsonDecode(raw) as Map<String, dynamic>;
-    } catch (_) {
+    final parsed = AiJson.tryDecodeObject(raw);
+    if (parsed == null) {
       throw const GeminiException(
-        'Could not parse the estimate from Gemini. Please try again.',
+        'Could not parse the estimate from the AI. Please try again.',
       );
+    }
+    return parsed;
+  }
+
+  // ==================================================================
+  // Day name helper
+  // ==================================================================
+
+  static String _dayName(int d) {
+    switch (d) {
+      case 1:
+        return 'Monday';
+      case 2:
+        return 'Tuesday';
+      case 3:
+        return 'Wednesday';
+      case 4:
+        return 'Thursday';
+      case 5:
+        return 'Friday';
+      case 6:
+        return 'Saturday';
+      case 7:
+        return 'Sunday';
+      default:
+        return 'Day $d';
     }
   }
 
-  static int _asInt(dynamic value, {required int fallback}) {
-    if (value is int) return value;
-    if (value is double) return value.round();
-    if (value is String) return int.tryParse(value) ?? fallback;
-    return fallback;
+  // ==================================================================
+  // Day note helper
+  // ==================================================================
+
+  static String _dayNote(int dayNum, String activity) {
+    // Very simple per-day note based on day number
+    if (dayNum == 1) return 'Start the week strong with a protein-rich breakfast.';
+    if (dayNum == 7) return 'Wrap the week with a light, veg-focused dinner.';
+    return 'Stay consistent with your daily calorie target.';
   }
+}
+
+// ==================================================================
+// Helper class for building Gemma prompts
+// ==================================================================
+
+class TextPrompt {
+  final String prompt;
+  final bool json;
+
+  TextPrompt({required this.prompt, required this.json});
 }

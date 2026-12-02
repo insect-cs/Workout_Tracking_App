@@ -85,3 +85,9 @@ android/key.properties
 
 # Local tooling
 .fvm/
+
+# Local generated runtime/debug artifacts (never commit)
+/kb.hive
+/kb.lock
+/analyze_out*.txt
+/analyze_tmp.txt

@@ -513,7 +513,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                   label: const Text('Resume saved session'),
                                   style: FilledButton.styleFrom(
-                                    minimumSize: const Size.fromHeight(46),
+                                    minimumSize: const Size(0, 46),
                                   ),
                                 ),
                               ],

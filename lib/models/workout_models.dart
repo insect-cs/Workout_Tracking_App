@@ -100,6 +100,8 @@ class WorkoutModel {
   final String difficulty;
   final String date;
   final List<ExerciseModel> exercises;
+  final String? aiMode;
+  final String? aiModelName;
 
   const WorkoutModel({
     required this.id,
@@ -109,6 +111,8 @@ class WorkoutModel {
     required this.difficulty,
     required this.date,
     required this.exercises,
+    this.aiMode,
+    this.aiModelName,
   });
 
   WorkoutModel copyWith({
@@ -119,6 +123,8 @@ class WorkoutModel {
     String? difficulty,
     String? date,
     List<ExerciseModel>? exercises,
+    String? aiMode,
+    String? aiModelName,
   }) {
     return WorkoutModel(
       id: id ?? this.id,
@@ -128,6 +134,8 @@ class WorkoutModel {
       difficulty: difficulty ?? this.difficulty,
       date: date ?? this.date,
       exercises: exercises ?? this.exercises,
+      aiMode: aiMode ?? this.aiMode,
+      aiModelName: aiModelName ?? this.aiModelName,
     );
   }
 
@@ -139,6 +147,8 @@ class WorkoutModel {
     'difficulty': difficulty,
     'date': date,
     'exercises': exercises.map((exercise) => exercise.toJson()).toList(),
+    if (aiMode != null) 'aiMode': aiMode,
+    if (aiModelName != null) 'aiModelName': aiModelName,
   };
 
   factory WorkoutModel.fromJson(Map<String, dynamic> json) => WorkoutModel(
@@ -154,6 +164,8 @@ class WorkoutModel {
             .map(ExerciseModel.fromJson)
             .toList() ??
         const <ExerciseModel>[],
+    aiMode: json['aiMode'] as String?,
+    aiModelName: json['aiModelName'] as String?,
   );
 }
 

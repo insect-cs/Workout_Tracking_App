@@ -2,6 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../ai/ai_generator.dart';
+import '../ai/ai_json.dart';
+import '../ai/ai_mode.dart';
+import '../ai/local_model_service.dart';
 import '../models/workout_models.dart';
 import '../services/gemini_service.dart';
 import '../services/local_store.dart';
@@ -30,6 +34,12 @@ class WorkoutState extends ChangeNotifier {
 
   String? _generationError;
   String? get generationError => _generationError;
+
+  String? _generationMode;
+  String? get generationMode => _generationMode;
+
+  String? _generationModelName;
+  String? get generationModelName => _generationModelName;
 
   void clearError() {
     _generationError = null;
@@ -540,21 +550,35 @@ class WorkoutState extends ChangeNotifier {
     notifyListeners();
 
     try {
+      await AiModeController.instance.ensureLoaded();
+      final mode = AiModeController.instance.mode;
+      _generationMode = AiResult.modeToString(mode);
+      _generationModelName = mode == AiMode.local
+          ? (LocalModelService.instance.recommendModel()?.label ?? 'Local Model')
+          : 'Gemini';
+      notifyListeners();
+
+      final generator = mode == AiMode.local
+          ? LocalGemmaGenerator()
+          : GeminiApiGenerator();
       final workout = await GeminiService.generateWorkout(
         name: name,
         muscles: muscles,
         duration: duration,
         difficulty: difficulty,
         equipment: equipment,
+        generator: generator,
       );
       _currentWorkout = workout;
+      _generationMode = workout.aiMode ?? _generationMode;
+      _generationModelName = workout.aiModelName ?? _generationModelName;
       _isGenerating = false;
       unawaited(_persist());
       notifyListeners();
       return true;
     } catch (e) {
       _isGenerating = false;
-      _generationError = e.toString();
+      _generationError = AiJson.friendlyError(e);
       notifyListeners();
       return false;
     }

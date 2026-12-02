@@ -43,9 +43,18 @@ class AppColors {
   static Color get textSlate => _scheme.onSurfaceVariant;
   static Color get textMuted =>
       _scheme.onSurfaceVariant.withValues(alpha: 0.78);
+  static Color get textPrimary => _scheme.onSurface;
+  static Color get textSubtle =>
+      _scheme.onSurfaceVariant.withValues(alpha: 0.65);
 
   // Status / chart accents (secondary + tertiary + error keep them on-palette)
   static Color get emerald => _scheme.tertiary;
+  static Color get emeraldBorder => _scheme.tertiary.withValues(alpha: 0.4);
+  static Color get emeraldSoft =>
+      _scheme.tertiary.withValues(alpha: _isDark ? 0.20 : 0.10);
   static Color get amber => _scheme.secondary;
   static Color get rose => _scheme.error;
+
+  // Foreground on colored surfaces
+  static Color get onBackground => _scheme.onSurface;
 }

@@ -6,14 +6,17 @@ import '../models/workout_models.dart';
 import '../state/session_state.dart';
 import '../state/workout_state.dart';
 import '../theme/nav_animations.dart';
+import 'agent_chat_screen.dart';
 import 'calories_screen.dart';
 import 'diet_screen.dart';
 import 'exercise_logger_screen.dart';
 import 'home_screen.dart';
 import 'keys_screen.dart';
+import 'local_model_screen.dart';
 import 'plan_screen.dart';
 import 'pose_tracking_screen.dart';
 import 'saved_workouts_screen.dart';
+import 'tui_settings_screen.dart';
 import 'workout_input_screen.dart';
 import 'workout_result_screen.dart';
 
@@ -56,11 +59,14 @@ class _MainShellState extends State<MainShell> {
   static const String caloriesRoute = '/calories';
   static const String dietRoute = '/diet';
   static const String keysRoute = '/keys';
+  static const String localModelRoute = '/local-model';
   static const String inputRoute = '/generate';
   static const String resultRoute = '/result';
   static const String savedRoute = '/saved';
   static const String loggerRoute = '/logger';
   static const String poseRoute = '/pose';
+  static const String agentRoute = '/agent';
+  static const String tuiRoute = '/tui';
 
   late final _RouteChangeObserver _observer;
 
@@ -82,6 +88,7 @@ class _MainShellState extends State<MainShell> {
     savedRoute,
     loggerRoute,
     poseRoute,
+    localModelRoute,
   ];
 
   int _tabForRoute(String? route) {
@@ -93,6 +100,9 @@ class _MainShellState extends State<MainShell> {
       // Diet and Keys are opened from Home, so Home stays highlighted.
       case dietRoute:
       case keysRoute:
+      case localModelRoute:
+      case agentRoute:
+      case tuiRoute:
         return 0;
       case inputRoute:
       case resultRoute:
@@ -347,6 +357,12 @@ class _MainShellState extends State<MainShell> {
             _open(resultRoute);
           },
         );
+      case localModelRoute:
+        return const LocalModelScreen();
+      case agentRoute:
+        return const AgentChatScreen();
+      case tuiRoute:
+        return TuiSettingsScreen(onBack: _back);
       case loggerRoute:
         return ExerciseLoggerScreen(
           state: _state,
@@ -359,6 +375,9 @@ class _MainShellState extends State<MainShell> {
       default:
         return HomeScreen(
           state: _state,
+          // Collapses the profile settings panel whenever another bottom
+          // navigation tab is selected (or this tab is re-selected).
+          tabSwitch: _pressEvent,
           onTabChange: (tabIndex) {
             if (tabIndex >= 0 && tabIndex < _tabs.length) {
               _switchTab(_tabs[tabIndex]);
@@ -368,6 +387,9 @@ class _MainShellState extends State<MainShell> {
               _open(inputRoute, exercise: exercise),
           onOpenDiet: () => _open(dietRoute),
           onOpenKeys: () => _open(keysRoute),
+          onOpenAgent: () => _open(agentRoute),
+          onOpenLocalModel: () => _open(localModelRoute),
+          onOpenTui: () => _open(tuiRoute),
           onSignOut: () => unawaited(SessionState.signOut()),
         );
     }

@@ -7,6 +7,9 @@ import '../theme/theme_controller.dart';
 import '../state/session_state.dart';
 import '../state/workout_state.dart';
 import '../models/workout_models.dart';
+import '../agent/tui_execution.dart';
+import '../widgets/fitness_avatar.dart';
+import '../widgets/profile_settings_panel.dart';
 
 class HomeScreen extends StatefulWidget {
   final WorkoutState state;
@@ -14,7 +17,14 @@ class HomeScreen extends StatefulWidget {
   final Function(String?) onNavigateToInput;
   final VoidCallback onOpenDiet;
   final VoidCallback onOpenKeys;
+  final VoidCallback? onOpenAgent;
+  final VoidCallback? onOpenLocalModel;
+  final VoidCallback? onOpenTui;
   final VoidCallback? onSignOut;
+
+  /// Fires whenever the shell switches bottom navigation tabs, so an open
+  /// profile settings panel can collapse itself immediately.
+  final Listenable? tabSwitch;
 
   const HomeScreen({
     super.key,
@@ -23,7 +33,11 @@ class HomeScreen extends StatefulWidget {
     required this.onNavigateToInput,
     required this.onOpenDiet,
     required this.onOpenKeys,
+    this.onOpenAgent,
     this.onSignOut,
+    this.onOpenLocalModel,
+    this.onOpenTui,
+    this.tabSwitch,
   });
 
   @override
@@ -34,6 +48,17 @@ class _HomeScreenState extends State<HomeScreen> {
   String _searchQuery = '';
   String _selectedCategory = 'All';
   final TextEditingController _searchController = TextEditingController();
+
+  // Profile settings panel state: the draft itself lives inside
+  // ProfileSettingsPanel; Home only tracks whether it is open and how far the
+  // WT icon has rotated.
+  bool _profileOpen = false;
+  double _wtTurns = 0;
+
+  /// Key and measured height of the Home header: the floating profile panel is
+  /// anchored directly below it.
+  final GlobalKey _headerKey = GlobalKey();
+  double _homeHeaderHeight = 64;
 
   final List<String> _categories = [
     'All',
@@ -47,9 +72,44 @@ class _HomeScreenState extends State<HomeScreen> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    widget.tabSwitch?.addListener(_handleTabSwitch);
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tabSwitch != widget.tabSwitch) {
+      oldWidget.tabSwitch?.removeListener(_handleTabSwitch);
+      widget.tabSwitch?.addListener(_handleTabSwitch);
+    }
+  }
+
+  /// Another bottom navigation tab was selected: collapse the panel so it can
+  /// never cover the new tab's content (temporary edits are discarded).
+  void _handleTabSwitch() {
+    if (_profileOpen) setState(() => _profileOpen = false);
+  }
+
+  @override
   void dispose() {
+    widget.tabSwitch?.removeListener(_handleTabSwitch);
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// Re-reads the header height after layout so the panel always sits exactly
+  /// below it, even after a theme, text-scale or window-size change.
+  void _measureHeader() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final box = _headerKey.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) return;
+      if ((box.size.height - _homeHeaderHeight).abs() > 0.5) {
+        setState(() => _homeHeaderHeight = box.size.height);
+      }
+    });
   }
 
   @override
@@ -66,62 +126,100 @@ class _HomeScreenState extends State<HomeScreen> {
       return matchesQuery && matchesCat;
     }).toList();
 
+    _measureHeader();
+
     return Scaffold(
       backgroundColor: AppColors.background,
       body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 430),
-            child: Column(
-              children: [
-                // Header
-                _buildHeader(context),
-
-                // Scrollable Content
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    children: [
-                      // Section 1: Greeting & Stats
-                      _buildGreetingSection(),
-                      const SizedBox(height: 16),
-
-                      // Section 2: Search Bar
-                      _buildSearchBar(),
-                      const SizedBox(height: 14),
-
-                      // Section 3: Category Pills
-                      _buildCategoryChips(),
-                      const SizedBox(height: 16),
-
-                      // Section 4: AI Workout Generator Callout Card
-                      _buildAICalloutCard(),
-                      const SizedBox(height: 14),
-
-                      // Section 4b: Diet planner entry
-                      _buildDietCalloutCard(),
-                      const SizedBox(height: 14),
-
-                      // Section 4c: AI key management entry
-                      _buildKeysCalloutCard(),
-                      const SizedBox(height: 20),
-
-                      // Section 5: Categorized Exercise Library
-                      _buildExerciseSectionHeader(filteredExercises.length),
-                      const SizedBox(height: 12),
-
-                      ...filteredExercises.map((ex) => _buildExerciseCard(ex)),
-
-                      const SizedBox(height: 32),
-                    ],
-                  ),
-                ),
-              ],
+        child: Stack(
+          children: [
+            // Home content: header + scrollable catalog, rendered behind the
+            // floating frosted-glass profile panel so it stays recognizable.
+            Positioned.fill(
+              child: _buildHomeContent(context, filteredExercises),
             ),
-          ),
+
+            // Floating profile settings panel, anchored right below the header
+            // and capped to the same 430px content width as the rest of Home.
+            Positioned(
+              top: _homeHeaderHeight,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 430),
+                  child: _buildProfilePanel(),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The familiar Home layout: app header plus the scrollable exercise catalog.
+  Widget _buildHomeContent(BuildContext context, List<ExerciseModel> exercises) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 430),
+        child: Column(
+          children: [
+            // Header
+            _buildHeader(context),
+
+            // Scrollable Content
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                children: [
+                  // Section 1: Greeting & Stats
+                  _buildGreetingSection(),
+                  const SizedBox(height: 16),
+
+                  // Section 2: Search Bar
+                  _buildSearchBar(),
+                  const SizedBox(height: 14),
+
+                  // Section 3: Category Pills
+                  _buildCategoryChips(),
+                  const SizedBox(height: 16),
+
+                  // Section 4: AI Workout Generator Callout Card
+                  _buildAICalloutCard(),
+                  const SizedBox(height: 14),
+
+                  // Section 4a: AI Agent chat entry
+                  _buildAgentCalloutCard(),
+                  const SizedBox(height: 14),
+
+                  // Section 4b: Diet planner entry
+                  _buildDietCalloutCard(),
+                  const SizedBox(height: 14),
+
+                  // Section 4c: Local model entry
+                  _buildLocalModelCalloutCard(),
+                  const SizedBox(height: 14),
+
+                  // Section 4d: AI key management entry
+                  _buildKeysCalloutCard(),
+                  const SizedBox(height: 14),
+
+                  // Section 4e: Live tool-execution monitor
+                  _buildTuiCalloutCard(),
+                  const SizedBox(height: 20),
+
+                  // Section 5: Categorized Exercise Library
+                  _buildExerciseSectionHeader(exercises.length),
+                  const SizedBox(height: 12),
+
+                  ...exercises.map(_buildExerciseCard),
+
+                  const SizedBox(height: 32),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -129,6 +227,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildHeader(BuildContext context) {
     return Container(
+      key: _headerKey,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -137,56 +236,64 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          // Profile Avatar with Status Ring
-          Stack(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    colors: [
-                      AppColors.primaryOrange,
-                      AppColors.surfaceHigh,
-                      AppColors.textSlate,
-                    ],
-                    begin: Alignment.bottomLeft,
-                    end: Alignment.topRight,
-                  ),
-                ),
-                padding: const EdgeInsets.all(2),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceLow,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Center(
-                    child: Text(
-                      'WT',
-                      style: GoogleFonts.spaceGrotesk(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.primaryOrange,
+          // Classic WT logo with status ring - the toggle that opens and
+          // closes the floating profile settings panel (rotates 360 degrees).
+          Semantics(
+            button: true,
+            label: 'Profile settings',
+            child: InkWell(
+              key: const Key('profile-avatar-toggle'),
+              onTap: _toggleProfilePanel,
+              borderRadius: BorderRadius.circular(40),
+              child: AnimatedRotation(
+                turns: _wtTurns,
+                duration: const Duration(milliseconds: 600),
+                curve: Curves.easeOut,
+                child: Stack(
+                  children: [
+                    Container(
+                      key: const Key('header-avatar'),
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: [
+                            AppColors.primaryOrange,
+                            AppColors.primaryOrange.withValues(alpha: 0.75),
+                          ],
+                          begin: Alignment.bottomLeft,
+                          end: Alignment.topRight,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        'WT',
+                        style: GoogleFonts.spaceGrotesk(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.5,
+                          color: AppColors.onPrimary,
+                        ),
                       ),
                     ),
-                  ),
+                    Positioned(
+                      bottom: 0,
+                      right: 0,
+                      child: Container(
+                        width: 11,
+                        height: 11,
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryOrange,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: AppColors.surface, width: 2),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              Positioned(
-                bottom: 0,
-                right: 0,
-                child: Container(
-                  width: 11,
-                  height: 11,
-                  decoration: BoxDecoration(
-                    color: AppColors.primaryOrange,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: AppColors.surface, width: 2),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
 
           // App title. Palette selection now lives on the login gate, so the
@@ -250,24 +357,96 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// Taps on the circular WT avatar: rotates the icon through 360 degrees and
+  /// either expands the profile settings panel or collapses it again.
+  ///
+  /// Collapsing here (and via Cancel or a tab switch) discards the draft: the
+  /// panel re-seeds itself from the saved profile the next time it opens.
+  void _toggleProfilePanel() {
+    setState(() {
+      _profileOpen = !_profileOpen;
+      // 0 -> 1 turns while opening (a full 360°), back to 0 when collapsing.
+      _wtTurns = _profileOpen ? 1.0 : 0.0;
+    });
+  }
+
+  /// Collapses the panel without saving, discarding every draft edit and
+  /// winding the WT rotation back so the next open animates again.
+  void _closeProfilePanel() {
+    if (!_profileOpen) return;
+    setState(() {
+      _profileOpen = false;
+      _wtTurns = 0;
+    });
+  }
+
+  /// Persists the draft through the existing encrypted Hive CE [LocalStore].
+  /// The panel only closes when this reports success.
+  Future<bool> _persistProfile(ProfileData draft) =>
+      SessionState.updateProfile(
+        name: draft.name,
+        gender: draft.gender,
+        avatarId: draft.avatarId,
+      );
+
+  /// Floating frosted-glass profile settings panel anchored below the header.
+  ///
+  /// The panel widget owns its draft profile, the [AnimatedSlide] +
+  /// [AnimatedOpacity] entrance/exit and the [AnimatedSize] expansion, so Home
+  /// edits (search, chips) never rebuild it and panel edits never rebuild the
+  /// catalog behind it.
+  Widget _buildProfilePanel() {
+    return ProfileSettingsPanel(
+      open: _profileOpen,
+      savedProfile: SessionState.savedProfile,
+      onSave: _persistProfile,
+      onClose: _closeProfilePanel,
+    );
+  }
+
   Widget _buildGreetingSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ValueListenableBuilder<String>(
-          valueListenable: SessionState.displayName,
-          builder: (context, displayName, _) => Text(
-            displayName.trim().isEmpty
-                ? 'WELCOME BACK, ATHLETE'
-                : 'WELCOME BACK, ${displayName.trim().toUpperCase()}',
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.spaceGrotesk(
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
-              letterSpacing: 1.5,
-              color: AppColors.textSlate,
-            ),
-          ),
+        // Saved profile row: the persisted avatar + greeting. Rebuilds only
+        // when the name, gender or avatar actually changes.
+        ListenableBuilder(
+          listenable: Listenable.merge([
+            SessionState.displayName,
+            SessionState.gender,
+            SessionState.avatarId,
+          ]),
+          builder: (context, _) {
+            final gender =
+                SessionState.gender.value ?? FitnessAvatarGender.male;
+            final displayName = SessionState.displayName.value;
+            return Row(
+              children: [
+                FitnessAvatar(
+                  key: const Key('home-avatar'),
+                  gender: gender,
+                  avatarId: SessionState.avatarId.value,
+                  size: 28,
+                  animate: false,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    displayName.trim().isEmpty
+                        ? 'WELCOME BACK, ATHLETE'
+                        : 'WELCOME BACK, ${displayName.trim().toUpperCase()}',
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.5,
+                      color: AppColors.textSlate,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 2),
         Text(
@@ -542,6 +721,70 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildAgentCalloutCard() {
+    return InkWell(
+      onTap: widget.onOpenAgent,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [AppColors.orangeSoft, AppColors.cardSurface],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.orangeBorder),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: AppColors.primaryOrange,
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(
+                Icons.smart_toy_outlined,
+                color: AppColors.onPrimary,
+                size: 24,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'AI Agent mode',
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.8,
+                      color: AppColors.primaryOrange,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Chat to save workouts, edit meals & ask your KB',
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      fontSize: 11,
+                      color: AppColors.textSlate,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.arrow_forward_ios, size: 16, color: AppColors.textMuted),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildDietCalloutCard() {
     return InkWell(
       onTap: widget.onOpenDiet,
@@ -586,6 +829,66 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 3),
                   Text(
                     'Track food, calories & water by hour',
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      fontSize: 11,
+                      color: AppColors.textSlate,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.arrow_forward_ios, size: 16, color: AppColors.textMuted),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocalModelCalloutCard() {
+    return InkWell(
+      onTap: widget.onOpenLocalModel,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppColors.cardSurface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.emeraldBorder),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: AppColors.emeraldSoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                Icons.local_activity_outlined,
+                color: AppColors.emerald,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'LOCAL MODE',
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.8,
+                      color: AppColors.emerald,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Run AI generation fully on-device',
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.inter(
                       fontSize: 11,
@@ -651,6 +954,76 @@ class _HomeScreenState extends State<HomeScreen> {
                       fontSize: 11,
                       color: AppColors.textSlate,
                     ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.arrow_forward_ios, size: 16, color: AppColors.textMuted),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTuiCalloutCard() {
+    return InkWell(
+      onTap: widget.onOpenTui,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppColors.cardSurface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.orangeBorder),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: AppColors.orangeSoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                Icons.terminal,
+                color: AppColors.primaryOrange,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'TUI SETTINGS',
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.8,
+                      color: AppColors.primaryOrange,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  AnimatedBuilder(
+                    animation: TuiExecutionMonitor.instance,
+                    builder: (context, _) {
+                      final active = TuiExecutionMonitor.instance.activeRecords.length;
+                      return Text(
+                        active > 0
+                            ? 'Live runtime · $active execution(s) active'
+                            : 'Live tool execution monitor & history',
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.inter(
+                          fontSize: 11,
+                          color: active > 0
+                              ? AppColors.emerald
+                              : AppColors.textSlate,
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),

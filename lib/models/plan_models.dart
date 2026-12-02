@@ -3,6 +3,21 @@ import 'workout_models.dart';
 /// Which type of plan the user asked for.
 enum PlanScope { week, day }
 
+/// Mode used to generate a [GeneratedPlan], persisted in JSON as ``'api'`` or ``'local'``.
+enum GeneratedBy { api, local;
+
+  static GeneratedBy fromJsonString(String value) =>
+      value == 'api' ? GeneratedBy.api : GeneratedBy.local;
+}
+
+extension GeneratedByString on GeneratedBy {
+  String toJsonString() => name;
+}
+
+extension PlanScopeExtension on PlanScope {
+  bool get isWeekly => this == PlanScope.week;
+}
+
 /// All of the inputs collected on the Plan form.
 class PlanDetails {
   final String goal;
@@ -10,14 +25,12 @@ class PlanDetails {
   final String equipment;
   final int daysPerWeek;
   final List<String> exerciseTypes;
-
-  /// Muscle groups to train together, e.g. "Chest+Tricep", "Back+Bicep",
-  /// "Legs+Shoulder" or a custom plus-separated string of any length.
   final String exerciseCombination;
 
   /// For a single-day plan this is the selected day (e.g. "Day 1"), which is
-  /// the default. Weekly plans leave it null and use [daysPerWeek] instead.
+  /// the default. Weekly plans leave it null.
   final String? dayLabel;
+  final GeneratedBy generatedBy;
 
   const PlanDetails({
     required this.goal,
@@ -27,9 +40,9 @@ class PlanDetails {
     required this.exerciseTypes,
     required this.exerciseCombination,
     this.dayLabel,
+    this.generatedBy = GeneratedBy.api,
   });
 
-  /// The individual groups parsed out of [exerciseCombination].
   List<String> get combinationParts => exerciseCombination
       .split('+')
       .map((part) => part.trim())
@@ -37,37 +50,41 @@ class PlanDetails {
       .toList();
 
   Map<String, dynamic> toJson() => {
-    'goal': goal,
-    'experienceLevel': experienceLevel,
-    'equipment': equipment,
-    'daysPerWeek': daysPerWeek,
-    'exerciseTypes': exerciseTypes,
-    'exerciseCombination': exerciseCombination,
-    if (dayLabel != null) 'dayLabel': dayLabel,
-  };
+        'goal': goal,
+        'experienceLevel': experienceLevel,
+        'equipment': equipment,
+        'daysPerWeek': daysPerWeek,
+        'exerciseTypes': exerciseTypes,
+        'exerciseCombination': exerciseCombination,
+        if (dayLabel != null) 'dayLabel': dayLabel,
+        'generatedBy': generatedBy.toJsonString(),
+      };
 
   factory PlanDetails.fromJson(Map<String, dynamic> json) => PlanDetails(
-    goal: (json['goal'] as String?) ?? '',
-    experienceLevel: (json['experienceLevel'] as String?) ?? '',
-    equipment: (json['equipment'] as String?) ?? '',
-    daysPerWeek: (json['daysPerWeek'] as num?)?.toInt() ?? 1,
-    exerciseTypes:
-        (json['exerciseTypes'] as List<dynamic>?)
-            ?.map((value) => value.toString())
-            .toList() ??
-        const <String>[],
-    exerciseCombination: (json['exerciseCombination'] as String?) ?? '',
-    dayLabel: json['dayLabel'] as String?,
-  );
+        goal: (json['goal'] as String?) ?? '',
+        experienceLevel: (json['experienceLevel'] as String?) ?? '',
+        equipment: (json['equipment'] as String?) ?? '',
+        daysPerWeek: (json['daysPerWeek'] as num?)?.toInt() ?? 1,
+        exerciseTypes:
+            (json['exerciseTypes'] as List<dynamic>?)
+                ?.map((value) => value.toString())
+                .toList() ??
+            const <String>[],
+        exerciseCombination: (json['exerciseCombination'] as String?) ?? '',
+        dayLabel: json['dayLabel'] as String?,
+        generatedBy: json['generatedBy'] != null
+            ? GeneratedBy.fromJsonString(json['generatedBy'] as String)
+            : GeneratedBy.api,
+      );
 }
 
-/// A single day (or the only day) of a generated plan.
+/// One immutable day inside a [GeneratedPlan].
 class PlanDay {
   final String label;
   final String workoutName;
   final String focus;
-  final List<ExerciseModel> exercises;
   final String note;
+  final List<ExerciseModel> exercises;
 
   const PlanDay({
     required this.label,
@@ -77,29 +94,45 @@ class PlanDay {
     this.note = '',
   });
 
+  PlanDay copyWith({
+    String? label,
+    String? workoutName,
+    String? focus,
+    String? note,
+    List<ExerciseModel>? exercises,
+  }) {
+    return PlanDay(
+      label: label ?? this.label,
+      workoutName: workoutName ?? this.workoutName,
+      focus: focus ?? this.focus,
+      note: note ?? this.note,
+      exercises: exercises ?? this.exercises,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
-    'label': label,
-    'workoutName': workoutName,
-    'focus': focus,
-    'exercises': exercises.map((exercise) => exercise.toJson()).toList(),
-    'note': note,
-  };
+        'label': label,
+        'workoutName': workoutName,
+        'focus': focus,
+        'note': note,
+        'exercises': exercises.map((e) => e.toJson()).toList(),
+      };
 
   factory PlanDay.fromJson(Map<String, dynamic> json) => PlanDay(
-    label: (json['label'] as String?) ?? '',
-    workoutName: (json['workoutName'] as String?) ?? '',
-    focus: (json['focus'] as String?) ?? '',
-    exercises:
-        (json['exercises'] as List<dynamic>?)
-            ?.whereType<Map<String, dynamic>>()
-            .map(ExerciseModel.fromJson)
-            .toList() ??
-        const <ExerciseModel>[],
-    note: (json['note'] as String?) ?? '',
-  );
+        label: (json['label'] as String?) ?? '',
+        workoutName: (json['workoutName'] as String?) ?? 'Workout',
+        focus: (json['focus'] as String?) ?? '',
+        note: (json['note'] as String?) ?? '',
+        exercises:
+            (json['exercises'] as List<dynamic>?)
+                ?.whereType<Map<String, dynamic>>()
+                .map(ExerciseModel.fromJson)
+                .toList() ??
+            const <ExerciseModel>[],
+      );
 }
 
-/// The complete AI-generated plan returned by Gemini.
+/// A complete training plan: scope, metadata and the ordered day list.
 class GeneratedPlan {
   final String id;
   final PlanScope scope;
@@ -108,6 +141,9 @@ class GeneratedPlan {
   final PlanDetails details;
   final List<PlanDay> days;
   final DateTime createdAt;
+
+  /// Whether this plan covers a full training week or a single day.
+  bool get isWeekly => scope == PlanScope.week;
 
   const GeneratedPlan({
     required this.id,
@@ -119,70 +155,84 @@ class GeneratedPlan {
     required this.createdAt,
   });
 
-  bool get isWeekly => scope == PlanScope.week;
+  GeneratedPlan copyWith({
+    String? id,
+    PlanScope? scope,
+    String? title,
+    String? overview,
+    PlanDetails? details,
+    List<PlanDay>? days,
+    DateTime? createdAt,
+  }) {
+    return GeneratedPlan(
+      id: id ?? this.id,
+      scope: scope ?? this.scope,
+      title: title ?? this.title,
+      overview: overview ?? this.overview,
+      details: details ?? this.details,
+      days: days ?? this.days,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
-    'id': id,
-    'scope': scope.name,
-    'title': title,
-    'overview': overview,
-    'details': details.toJson(),
-    'days': days.map((day) => day.toJson()).toList(),
-    'createdAt': createdAt.toIso8601String(),
-  };
+        'id': id,
+        'scope': scope.name,
+        'title': title,
+        'overview': overview,
+        'details': details.toJson(),
+        'days': days.map((d) => d.toJson()).toList(),
+        'createdAt': createdAt.toIso8601String(),
+      };
 
   factory GeneratedPlan.fromJson(Map<String, dynamic> json) => GeneratedPlan(
-    id: (json['id'] as String?) ?? '',
-    scope: PlanScope.values.firstWhere(
-      (value) => value.name == json['scope'],
-      orElse: () => PlanScope.day,
-    ),
-    title: (json['title'] as String?) ?? '',
-    overview: (json['overview'] as String?) ?? '',
-    details: PlanDetails.fromJson(
-      (json['details'] as Map<String, dynamic>?) ?? const {},
-    ),
-    days:
-        (json['days'] as List<dynamic>?)
-            ?.whereType<Map<String, dynamic>>()
-            .map(PlanDay.fromJson)
-            .toList() ??
-        const <PlanDay>[],
-    createdAt:
-        DateTime.tryParse((json['createdAt'] as String?) ?? '') ??
-        DateTime.now(),
-  );
+        id: (json['id'] as String?) ?? '',
+        scope: PlanScope.values.firstWhere(
+          (s) => s.name == json['scope'],
+          orElse: () => PlanScope.week,
+        ),
+        title: (json['title'] as String?) ?? '',
+        overview: (json['overview'] as String?) ?? '',
+        details: PlanDetails.fromJson(
+          (json['details'] as Map<String, dynamic>?) ?? const {},
+        ),
+        days:
+            (json['days'] as List<dynamic>?)
+                ?.whereType<Map<String, dynamic>>()
+                .map(PlanDay.fromJson)
+                .toList() ??
+            const <PlanDay>[],
+        createdAt:
+            DateTime.tryParse((json['createdAt'] as String?) ?? '') ??
+                DateTime.now(),
+      );
 }
 
-/// One generated plan explicitly saved from the Plan result view.
-///
-/// The wrapper keeps a separate history id and saved timestamp so the same
-/// generated plan can be recognised without colliding with new generations.
+/// A plan explicitly saved from the Plan result view.
 class SavedPlanEntry {
+  final String id;
+  final GeneratedPlan plan;
+  final DateTime savedAt;
+
   const SavedPlanEntry({
     required this.id,
     required this.plan,
     required this.savedAt,
   });
 
-  final String id;
-  final GeneratedPlan plan;
-  final DateTime savedAt;
-
   Map<String, dynamic> toJson() => {
-    'id': id,
-    'plan': plan.toJson(),
-    'savedAt': savedAt.toIso8601String(),
-  };
+        'id': id,
+        'plan': plan.toJson(),
+        'savedAt': savedAt.toIso8601String(),
+      };
 
   factory SavedPlanEntry.fromJson(Map<String, dynamic> json) => SavedPlanEntry(
-    id:
-        (json['id'] as String?) ??
-        'saved-plan-${DateTime.now().microsecondsSinceEpoch}',
-    plan: GeneratedPlan.fromJson(
-      (json['plan'] as Map<String, dynamic>?) ?? const {},
-    ),
-    savedAt:
-        DateTime.tryParse((json['savedAt'] as String?) ?? '') ?? DateTime.now(),
-  );
+        id: (json['id'] as String?) ?? '',
+        plan: GeneratedPlan.fromJson(
+          (json['plan'] as Map<String, dynamic>?) ?? const {},
+        ),
+        savedAt:
+            DateTime.tryParse((json['savedAt'] as String?) ?? '') ??
+                DateTime.now(),
+      );
 }

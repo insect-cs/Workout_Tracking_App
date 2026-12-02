@@ -347,7 +347,25 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
         _recordedVideoBase64 = base64Encode(bytes);
         _recordedVideoMimeType = video.mimeType;
       } else {
-        final directory = await getApplicationDocumentsDirectory();
+        Directory directory;
+        if (Platform.isAndroid) {
+          final ext = await getExternalStorageDirectory();
+          if (ext != null) {
+            // Android/media/<package>/live_tracking (visible media location)
+            final mediaPath = ext.path.replaceFirst(
+              RegExp(r'/Android/data/[^/]+/files?'),
+              '/Android/media/com.insectcs.workoutapp',
+            );
+            directory = Directory('$mediaPath/live_tracking');
+          } else {
+            directory = await getApplicationDocumentsDirectory();
+          }
+        } else {
+          directory = await getApplicationDocumentsDirectory();
+        }
+        if (!await directory.exists()) {
+          await directory.create(recursive: true);
+        }
         final extension = video.mimeType == 'video/mp4' ? 'mp4' : 'webm';
         final file = File(
           '${directory.path}/live_tracking_'
@@ -1776,7 +1794,7 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
         overflow: TextOverflow.ellipsis,
       ),
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size.fromHeight(44),
+        minimumSize: const Size(0, 44),
         side: BorderSide(
           color: canSave ? AppColors.primaryOrange : AppColors.border,
         ),

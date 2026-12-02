@@ -3,8 +3,10 @@ import 'package:google_fonts/google_fonts.dart';
 
 import 'screens/login_screen.dart';
 import 'screens/main_shell.dart';
+import 'agent/tui_execution.dart';
 import 'services/api_key_service.dart';
 import 'services/local_store.dart';
+import 'ai/ai_mode.dart';
 import 'state/diet_state.dart';
 import 'state/session_state.dart';
 import 'state/workout_state.dart';
@@ -19,7 +21,9 @@ Future<void> main() async {
   GoogleFonts.config.allowRuntimeFetching = false;
 
   await LocalStore.instance.ensureLoaded();
+  await TuiExecutionMonitor.instance.ensureLoaded();
   await SessionState.ensureLoaded();
+  await AiModeController.instance.ensureLoaded();
   await ApiKeyStore.instance.ensureLoaded();
 
   // A signed-out or brand-new device stays on the login gate; no user data is

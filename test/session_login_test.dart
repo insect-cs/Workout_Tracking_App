@@ -11,6 +11,7 @@ import 'package:workout_app/state/session_state.dart';
 import 'package:workout_app/state/workout_state.dart';
 import 'package:workout_app/theme/app_colors.dart';
 import 'package:workout_app/theme/theme_controller.dart';
+import 'package:workout_app/widgets/fitness_avatar.dart';
 
 void main() {
   setUp(() async {
@@ -36,6 +37,7 @@ void main() {
   Future<void> createNewUser(
     WidgetTester tester, {
     String name = 'Alex',
+    FitnessAvatarGender gender = FitnessAvatarGender.male,
   }) async {
     await tester.tap(find.text('Continue as new user'));
     await tester.pumpAndSettle();
@@ -43,6 +45,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('name-field')), findsOneWidget);
     await tester.enterText(find.byKey(const Key('name-field')), name);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key('gender-${gender.name}')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('name-next')));
     await tester.pumpAndSettle();
@@ -255,6 +259,8 @@ void main() {
 
     await tester.enterText(find.byKey(const Key('name-field')), 'Taylor');
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('gender-male')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('name-next')));
     await tester.pumpAndSettle();
 
@@ -282,12 +288,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Welcome, Sam'), findsOneWidget);
     expect(SessionState.isSignedIn, isFalse);
+    // Username alone is not enough: gender is mandatory before Next.
+    expect(
+      tester.widget<FilledButton>(find.byKey(const Key('name-next'))).onPressed,
+      isNull,
+    );
+
+    await tester.tap(find.byKey(const Key('gender-female')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<FilledButton>(find.byKey(const Key('name-next'))).onPressed,
+      isNotNull,
+    );
 
     await tester.tap(find.byKey(const Key('name-next')));
     await tester.pumpAndSettle();
 
     expect(SessionState.kind.value, SessionKind.newUser);
     expect(SessionState.name, 'Sam');
+    expect(SessionState.gender.value, FitnessAvatarGender.female);
+    expect(SessionState.avatarId.value, 'female-woman');
     expect(find.text('WELCOME BACK, SAM'), findsOneWidget);
   });
 
