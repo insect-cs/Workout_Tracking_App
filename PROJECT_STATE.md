@@ -5,8 +5,11 @@
 - **Path:** `E:/test/workout_app`
 - **Type:** Flutter app (Android/iOS/macOS/Windows/Linux/web)
 - **Flutter SDK:** `C:/flutter/flutter` 3.47.9 (Dart 3.13.7)
-- **Git:** origin `https://github.com/insect-cs/Workout_Tracking_App.git`; v1.4.0 release prepared
-- **Release:** v1.4.0 (versionCode 5), APK SHA-256 `6e272dd86a5552c1cd87666713c8b2b5ad6a98bda1b0a5f9d0f28c9dc9a4975f`
+- **Git:** origin `https://github.com/insect-cs/Workout_Tracking_App.git`; release commit `17a0a95` (Release v1.4.0) on `main`, tag `v1.4.0` pushed.
+- **Release:** v1.4.0 (versionCode 5), published 2026-12-02:
+  https://github.com/insect-cs/Workout_Tracking_App/releases/tag/v1.4.0
+- **APK:** `app-release.apk` (134,567,508 bytes) plus `app-release.apk.sha256`; SHA-256 `6e272dd86a5552c1cd87666713c8b2b5ad6a98bda1b0a5f9d0f28c9dc9a4975f`; signed with the existing release certificate (`c12b84b5dc519c096d3bf1aa3c70c88e747dd0a56c11cf6c0ffc962c7bd00c63`).
+- **Security review:** final source, staged diff, full Git history and APK scanned — no credentials found. `env.json`, `key.properties`, `*.jks`, `kb.hive` and `kb.lock` remain git-ignored and are absent from the `v1.4.0` tree.
 - **Last verified:** Dec 02 2026 — `flutter analyze` clean; `flutter test` 289 tests pass; v1.4.0 APK built, signature-verified and secret-scanned from the final source tree.
 
 ## Stack / key deps
@@ -151,6 +154,6 @@
 - `assets/kb/seed.json` (`app_guide` entries), `lib/services/kb_service.dart`, `lib/agent/agent_prompt.dart`, `test/app_knowledge_test.dart`
 
 ## Next steps
-- Fix the unrelated stale assertion in `test/update_service_test.dart` (expects `1.3.0`, pubspec is `1.4.0`) so the full suite is green.
-- All Dec 02 feature work (calories primary goal, diet accuracy/failure handling, logger keyboard exercise, export graphs, app-layout KB) is implemented; `flutter analyze` clean and 287/288 tests pass.
-- Awaiting user review; Dec 02 changes remain uncommitted in the git working tree (new APK not built after these changes).
+- On-device verification of v1.4.0 on Android 16: live tracking, AI Agent API/local modes, local model download/import/inference, diet nutrient charts and PDF/CSV exports.
+- Web local inference remains unsupported; adopting the `llamadart` WebGPU bridge is a candidate fix (not started).
+- No open items from the Dec 02 release: all feature work is committed, tagged and published as v1.4.0. The update check uses `UpdateService.currentVersion = 1.4.0` against the GitHub latest release.
