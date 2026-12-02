@@ -2,10 +2,10 @@
 
 ## Project
 - **Name:** workout_app
-- **Path:** `E:/test/workout_app`
+- **Path:** local checkout of this repository (absolute machine path intentionally not recorded)
 - **Type:** Flutter app (Android/iOS/macOS/Windows/Linux/web)
-- **Flutter SDK:** `C:/flutter/flutter` 3.47.9 (Dart 3.13.7)
-- **Git:** origin `https://github.com/insect-cs/Workout_Tracking_App.git`; release commit `17a0a95` (Release v1.4.0) on `main`, tag `v1.4.0` pushed.
+- **Flutter SDK:** stable channel 3.47.9 (Dart 3.13.7)
+- **Git:** origin `https://github.com/insect-cs/Workout_Tracking_App.git`; rebuild commit `69d3614` (Release v1.4.0 rebuild) on `main`, tag `v1.4.0` moved to it and pushed.
 - **Release:** v1.4.0 (versionCode 5), published 2026-12-02:
   https://github.com/insect-cs/Workout_Tracking_App/releases/tag/v1.4.0
 - **APK:** `app-release.apk` (134,600,332 bytes) plus `app-release.apk.sha256`; SHA-256 `d11e109f6ebb9acf7e2890f59ae1c7255a836522d0a7a1cb4d253e51d4c91105`; signed with the existing release certificate (`c12b84b5dc519c096d3bf1aa3c70c88e747dd0a56c11cf6c0ffc962c7bd00c63`).
