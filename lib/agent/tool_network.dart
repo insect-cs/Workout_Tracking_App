@@ -85,6 +85,7 @@ class ToolNetworkPolicy {
     'wikipedia.org',
     'nih.gov',
     'openfoodfacts.org',
+    'google.com',
     'github.com',
     // Preferred / trusted health & science sources (approved for retrieval;
     // trust tier is assessed separately by SourceVerifier).

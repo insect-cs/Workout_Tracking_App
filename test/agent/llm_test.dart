@@ -56,6 +56,8 @@ void main() {
 
   setUp(() async {
     await LocalStore.instance.resetForTesting();
+    await ApiKeyStore.instance.resetForTesting();
+    AiModeController.instance.resetForTesting();
   });
 
   test('ApiAgentLlm completes through the online generator with agent settings', () async {
@@ -138,6 +140,18 @@ void main() {
   });
 
   test('AgentController selects and syncs the chat AI mode', () async {
+    // Both selectors must be genuinely satisfiable before they can switch.
+    await ApiKeyStore.instance.addKey('test-key', AiEndpoint.presets.first);
+    await LocalStore.instance.write(
+      'workout_app.installed_models_v2.0',
+      jsonEncode({
+        'id': 0,
+        'path': '/tmp/gemma.gguf',
+        'sizeMb': 6144,
+        'version': '1.0.0',
+        'installedAt': DateTime.now().toIso8601String(),
+      }),
+    );
     final controller = AgentController();
 
     expect(controller.mode, AiMode.api);
@@ -153,6 +167,47 @@ void main() {
     expect(controller.mode, AiMode.api);
     expect(AiModeController.instance.mode, AiMode.api);
     expect(controller.messages.last.text, 'Switched to API mode.');
+  });
+
+  test('a mode without its prerequisite throws and keeps the active mode', () async {
+    final controller = AgentController();
+
+    await expectLater(
+      controller.setMode(AiMode.local),
+      throwsA(
+        isA<AiModeUnavailable>().having(
+          (error) => error.message,
+          'message',
+          contains('No local model'),
+        ),
+      ),
+    );
+    expect(controller.mode, AiMode.api);
+    expect(AiModeController.instance.mode, AiMode.api);
+    expect(controller.service!.llm.mode, AiMode.api);
+  });
+
+  test('AgentController follows mode changes made outside the chat', () async {
+    await ApiKeyStore.instance.addKey('test-key', AiEndpoint.presets.first);
+    await LocalStore.instance.write(
+      'workout_app.installed_models_v2.0',
+      jsonEncode({
+        'id': 0,
+        'path': '/tmp/gemma.gguf',
+        'sizeMb': 6144,
+        'version': '1.0.0',
+        'installedAt': DateTime.now().toIso8601String(),
+      }),
+    );
+    final controller = AgentController();
+
+    await AiModeController.instance.requestMode(AiMode.local);
+    expect(controller.mode, AiMode.local);
+    expect(controller.service!.llm.mode, AiMode.local);
+
+    await AiModeController.instance.requestMode(AiMode.api);
+    expect(controller.mode, AiMode.api);
+    expect(controller.service!.llm.mode, AiMode.api);
   });
 
   test('AgentController creates its backend lazily so sends work before any mode switch', () async {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -74,11 +75,9 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
           toolActions: message.toolActions,
         ),
     ]);
-    final mode = await AgentHistoryStore.instance.loadMode();
-    if (mode != null && mounted) {
-      // Restores the persisted mode without announcing a switch.
-      await _controller.restoreMode(mode);
-    }
+    // Mode is deliberately NOT restored from chat history: the app-wide
+    // AiModeController is the only source of truth, and restoring a stale chat
+    // mode here used to flip selectors back after a user picked API/Local.
   }
 
   Future<void> _persistNow() async {
@@ -183,9 +182,18 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
                 child: Text('Local (Offline)'),
               ),
             ],
-            onChanged: (value) {
-              if (value != null) {
-                controller.setMode(value);
+            onChanged: (value) async {
+              if (value == null) return;
+              try {
+                await controller.setMode(value);
+              } catch (error) {
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('$error'),
+                    backgroundColor: AppColors.rose,
+                  ),
+                );
               }
             },
           ),
@@ -449,13 +457,24 @@ class _AgentUserBubble extends StatelessWidget {
             bottomRight: Radius.circular(16),
           ),
         ),
-        child: Text(
-          text,
-          style: GoogleFonts.inter(
-            fontSize: 14,
-            color: AppColors.onPrimary,
-            height: 1.45,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 260),
+              child: Text(
+                text,
+                style: GoogleFonts.inter(
+                  fontSize: 14,
+                  color: AppColors.onPrimary,
+                  height: 1.45,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            _AgentCopyButton(text: text, color: AppColors.onPrimary),
+          ],
         ),
       ),
     );
@@ -494,13 +513,25 @@ class _AgentAssistantBubble extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              message.text,
-              style: GoogleFonts.inter(
-                fontSize: 14,
-                color: AppColors.textWhite,
-                height: 1.45,
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(
+                  child: Text(
+                    message.text,
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      color: AppColors.textWhite,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _AgentCopyButton(
+                  text: message.text,
+                  color: AppColors.textSlate,
+                ),
+              ],
             ),
             if (sources.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -597,6 +628,40 @@ class _AgentActionChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Clipboard action shown on every user request and assistant response.
+class _AgentCopyButton extends StatelessWidget {
+  const _AgentCopyButton({required this.text, required this.color});
+
+  final String text;
+  final Color color;
+
+  Future<void> _copy(BuildContext context) async {
+    String message = 'Message copied';
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (_) {
+      message = 'Could not copy message';
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: 'Copy message',
+      icon: const Icon(Icons.content_copy, size: 15),
+      color: color,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+      visualDensity: VisualDensity.compact,
+      onPressed: () => _copy(context),
     );
   }
 }

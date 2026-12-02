@@ -8,9 +8,9 @@
 - **Git:** origin `https://github.com/insect-cs/Workout_Tracking_App.git`; release commit `17a0a95` (Release v1.4.0) on `main`, tag `v1.4.0` pushed.
 - **Release:** v1.4.0 (versionCode 5), published 2026-12-02:
   https://github.com/insect-cs/Workout_Tracking_App/releases/tag/v1.4.0
-- **APK:** `app-release.apk` (134,567,508 bytes) plus `app-release.apk.sha256`; SHA-256 `6e272dd86a5552c1cd87666713c8b2b5ad6a98bda1b0a5f9d0f28c9dc9a4975f`; signed with the existing release certificate (`c12b84b5dc519c096d3bf1aa3c70c88e747dd0a56c11cf6c0ffc962c7bd00c63`).
+- **APK:** `app-release.apk` (134,600,332 bytes) plus `app-release.apk.sha256`; SHA-256 `d11e109f6ebb9acf7e2890f59ae1c7255a836522d0a7a1cb4d253e51d4c91105`; signed with the existing release certificate (`c12b84b5dc519c096d3bf1aa3c70c88e747dd0a56c11cf6c0ffc962c7bd00c63`).
 - **Security review:** final source, staged diff, full Git history and APK scanned — no credentials found. `env.json`, `key.properties`, `*.jks`, `kb.hive` and `kb.lock` remain git-ignored and are absent from the `v1.4.0` tree.
-- **Last verified:** Dec 02 2026 — `flutter analyze` clean; `flutter test` 289 tests pass; v1.4.0 APK built, signature-verified and secret-scanned from the final source tree.
+- **Last verified:** Dec 02 2026 — `flutter analyze` clean; `flutter test` 302 tests pass; v1.4.0 APK rebuilt with the agent fixes below, signature-verified and secret-scanned from the final source tree.
 
 ## Stack / key deps
 - flutter_llama (native GGUF inference, MethodChannel-only, no web platform)
@@ -99,6 +99,16 @@
 - `lib/agent/agent_prompt.dart` — API prompt includes a short **APP MAP**; compact local prompt includes a one-line app map; both modes are told to answer navigation questions from KNOWLEDGE. Available to `search_knowledge` and local RAG tools too.
 - Tests: `test/app_knowledge_test.dart` (2).
 
+## Post-release agent fixes (included in the v1.4.0 rebuild)
+- **Chat copy buttons** (`lib/screens/agent_chat_screen.dart`): every user request and assistant response has a clipboard icon that copies that message's text and confirms with a SnackBar.
+- **Single global AI mode** (`lib/ai/ai_mode.dart`, `lib/agent/agent_controller.dart`, `lib/screens/agent_chat_screen.dart`, `lib/screens/local_model_screen.dart`): `AiModeController` is now the only source of truth. Every assignment persists, and `requestMode` validates the prerequisite (active API key / installed local model) before switching, throwing `AiModeUnavailable` instead of silently falling back. The Agent controller starts from and listens to the global mode, so the chat dropdown, Local Model chips, badges and every generator show the genuinely active mode. Chat history no longer restores a stale mode over a user's choice. Selectors surface validation errors in SnackBars.
+- **Nutrition lookups** (`lib/agent/tool_library_internet.dart`): USDA FoodData Central now recognizes all `Energy (Atwater …)` nutrient names with KCAL units, so calorie values are no longer silently `n/a`; Open Food Facts requests identify the client and request only the needed fields, and derive kcal from kJ when the kcal field is absent. `nutrition_lookup` falls back to USDA when Open Food Facts has no data; results carry `hasCalories` so the agent can report a missing value honestly.
+- **Google search for local mode** (`lib/agent/tool_library_internet.dart`, `lib/agent/agent_prompt.dart`, `lib/agent/tool_network.dart`): new `google_search` tool fetches an allowlisted Google results page, returns attributed HTTPS results/snippets with retrieval time and can be requested by both local (GGUF) and API models. It falls back through `web_search` → `rag_search`, so a blocked/empty Google page never becomes an invented calorie value. Compact and full prompts now tell the model to call `usda_fdc_lookup`/`nutrition_lookup`/`google_search` for food kcal instead of guessing.
+- **Source fallback chain** (`lib/agent/tool_dispatcher.dart`): fallbacks may now move through another internet source (`usda_fdc_lookup` → `nutrition_lookup` → `rag_search`) with loop protection; internet fallbacks run only while online and permitted. Local fallbacks keep the existing `offline_fallback` label.
+- **Logger sets** (`lib/agent/agent_tools_app.dart`, `lib/state/workout_state.dart`): new `log_exercise_set` tool writes completed sets (reps/weight/rest/duration) into Logger history, creating a session or appending to an existing one. `WorkoutState.updateExerciseLog` replaces a session in place. `save_workout` still only saves plans.
+- **Prompt** (`lib/agent/agent_prompt.dart`): API/local prompts now distinguish logging performed sets from saving a plan, direct calorie questions to `usda_fdc_lookup`, and forbid inventing kcal when a source omits energy.
+- Tests added in `test/agent/tools_test.dart` and `test/agent/tool_library_test.dart`.
+
 ## Open / known limitations
 ### Local (offline) mode on web does NOT work
 - `flutter_llama` is MethodChannel-only (platforms: android/ios/macos) — no web implementation. Web build compiles `local_llama_runner_stub.dart`, which throws "Local LLM generation requires a native runtime."
@@ -126,7 +136,8 @@
 - After source verification + TUI storage + reliability + testing: 268 (+32)
 - Dec 02 2026: 289 total — calories goal (+4), diet analysis (+9), logger (+2), export charts (+4), app knowledge (+2), plus expanded existing diet CSV test
 - 289 pass; `UpdateService.currentVersion` is now `1.4.0` so the update check matches the release
-- `flutter analyze` clean
+- Post-release agent fixes (committed and shipped in the v1.4.0 rebuild): 302 total (logger sets +3, nutrition parsing/chain +3, global AI mode +3, Google search +2, chip selectors +2, chat copy action +1, plus expanded existing suites)
+- 302 pass; `flutter analyze` clean (verified after clipboard copy addition)
 
 ## Files of note
 - `lib/ai/local_model_service.dart` — downloadModel, _FileStorageWriter, importModelFromFile, loadModel

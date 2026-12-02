@@ -349,46 +349,63 @@ class ToolDispatcher extends ToolRegistry {
         .status;
   }
 
-  /// Attempts a local tool when an internet tool cannot run.
+  /// Follows a tool's declared fallback chain when it cannot return an answer.
   ///
-  /// Only tools that expose a `query` argument are eligible: the fallback is a
-  /// local knowledge-base search, never an invented external answer.
+  /// Chains may include another internet source (e.g. `usda_fdc_lookup` →
+  /// `nutrition_lookup` → `rag_search`). Internet fallbacks only run while
+  /// online and permitted; the final local fallback is always a knowledge-base
+  /// search, never an invented external answer. Visited names prevent loops.
   Future<ToolResponse?> _fallback(
     AgentTool tool,
     Map<String, dynamic> args,
     DateTime retrievedAt,
   ) async {
-    final name = tool.fallbackTool;
-    if (name == null) return null;
-    final fallback = find(name);
-    if (fallback == null || fallback.requiresNetwork) return null;
-
     final rawQuery = args['query'] ?? args['q'] ?? args['term'];
     final query = rawQuery?.toString().trim() ?? '';
     if (query.isEmpty) return null;
 
-    try {
-      final result = await fallback.run({'query': query, 'k': 3});
-      return ToolResponse(
-        tool: tool.name,
-        ok: result.ok,
-        category: tool.category,
-        mode: context.mode,
-        message: result.ok
-            ? 'OK: Internet source unavailable; used local tool "$name": '
-                '${result.message.substring(4)}'
-            : 'ERROR: Internet source unavailable and the local fallback '
-                'failed: ${result.message.substring(6)}',
-        retrievedAt: retrievedAt,
-        data: {
-          'fallbackTool': name,
-          ...result.data ?? result.structured ?? const <String, dynamic>{},
-        },
-        sources: result.sources,
-        errorCode: result.ok ? 'offline_fallback' : 'source_unavailable',
-      );
-    } catch (_) {
-      return null;
+    final visited = <String>{tool.name};
+    var current = tool;
+    while (true) {
+      final name = current.fallbackTool;
+      if (name == null || !visited.add(name)) return null;
+      final fallback = find(name);
+      if (fallback == null) return null;
+
+      if (fallback.requiresNetwork &&
+          (!await context.isOnline() || !context.allowInternet)) {
+        current = fallback;
+        continue;
+      }
+
+      try {
+        final result = await fallback.run({'query': query, 'k': 3});
+        if (!result.ok) {
+          current = fallback;
+          continue;
+        }
+        final local = !fallback.requiresNetwork;
+        return ToolResponse(
+          tool: tool.name,
+          ok: true,
+          category: tool.category,
+          mode: context.mode,
+          message: local
+              ? 'OK: Internet source unavailable; used local tool "$name": '
+                  '${result.message.substring(4)}'
+              : 'OK: Primary source unavailable; used fallback tool "$name": '
+                  '${result.message.substring(4)}',
+          retrievedAt: retrievedAt,
+          data: {
+            'fallbackTool': name,
+            ...result.data ?? result.structured ?? const <String, dynamic>{},
+          },
+          sources: result.sources,
+          errorCode: local ? 'offline_fallback' : null,
+        );
+      } catch (_) {
+        current = fallback;
+      }
     }
   }
 

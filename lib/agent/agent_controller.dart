@@ -17,14 +17,18 @@ class AgentController extends ChangeNotifier {
     AgentService? service,
     AiModeController? modeController,
     TuiExecutionMonitor? monitor,
-  }) : monitor = monitor ?? TuiExecutionMonitor.instance {
+  })  : _modeController = modeController ?? AiModeController.instance,
+        monitor = monitor ?? TuiExecutionMonitor.instance {
     _service = service;
-    _modeController = modeController ?? AiModeController.instance;
+    // The app-wide controller is the single source of truth: start from it and
+    // follow later changes made on the Local Model screen or elsewhere.
+    _mode = _modeController.mode;
+    _modeController.addListener(_onGlobalModeChanged);
     this.monitor.addListener(_onExecutionChanged);
   }
 
   AgentService? _service;
-  AiModeController? _modeController;
+  final AiModeController _modeController;
   final List<ChatMessage> _messages = <ChatMessage>[];
 
   bool _isBusy = false;
@@ -60,7 +64,7 @@ class AgentController extends ChangeNotifier {
 
   AgentLlm? get llm => _llm;
 
-  AiModeController get modeController => _modeController ?? AiModeController.instance;
+  AiModeController get modeController => _modeController;
 
   /// Set when a destructive tool is waiting for user confirmation.
   PendingAction? get pendingAction => _uiPendingAction ?? _service?.pendingAction;
@@ -70,6 +74,7 @@ class AgentController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _modeController.removeListener(_onGlobalModeChanged);
     monitor.removeListener(_onExecutionChanged);
     super.dispose();
   }
@@ -82,31 +87,41 @@ class AgentController extends ChangeNotifier {
     _notify();
   }
 
-  /// Selects the backend for this chat and syncs it app-wide. Switching
-  /// cancels any in-flight request and records a system note.
+  /// Selects the backend globally and for this chat.
+  ///
+  /// [AiModeController.requestMode] validates the prerequisite (active API key
+  /// or installed local model) and persists the choice. On failure it throws
+  /// and nothing changes, so no selector can pretend a switch happened.
   Future<void> setMode(AiMode newMode) async {
-    await _applyMode(newMode, announce: true);
+    await _modeController.requestMode(newMode);
+    _applyLocalMode(newMode, announce: true, force: true);
   }
 
-  /// Restores a persisted mode without announcing a switch.
+  /// Legacy helper kept for old persisted chat history. The app now treats
+  /// [AiModeController] as authoritative and never restores mode from chat.
   Future<void> restoreMode(String mode) async {
     final newMode = mode == 'local' ? AiMode.local : AiMode.api;
-    await _applyMode(newMode, announce: false);
+    await _modeController.requestMode(newMode);
+    _applyLocalMode(newMode, announce: false, force: true);
   }
 
-  Future<void> _applyMode(AiMode newMode, {required bool announce}) async {
-    if (_mode == newMode) return;
+  /// Mirrors a mode change made outside the chat (Local Model screen, tests).
+  void _onGlobalModeChanged() {
+    final global = _modeController.mode;
+    if (global != _mode) _applyLocalMode(global, announce: false);
+  }
+
+  /// Rebuilds this chat's backend from [newMode] without writing back to the
+  /// global controller — that is already done by the caller.
+  void _applyLocalMode(
+    AiMode newMode, {
+    required bool announce,
+    bool force = false,
+  }) {
+    if (_mode == newMode && !force) return;
     _mode = newMode;
     _llm = newMode == AiMode.local ? LocalAgentLlm() : ApiAgentLlm();
     _service = AgentService(llm: _llm!);
-
-    final controller = _modeController ?? AiModeController.instance;
-    controller.mode = newMode;
-    try {
-      await controller.saveMode();
-    } catch (_) {
-      // The in-memory mode is still the source of truth for this session.
-    }
 
     if (announce) {
       final note = newMode == AiMode.local

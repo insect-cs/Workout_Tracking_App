@@ -223,6 +223,122 @@ void main() {
       );
     });
 
+    test('USDA lookup reads Atwater energy names as kcal', () async {
+      httpClient = ToolHttpClient(
+        client: FakeHttp((request) async => respond({
+          'foods': [
+            {
+              'fdcId': 2646170,
+              'description': 'Chicken, breast, boneless, skinless, raw',
+              'publishedDate': '2023-10-26',
+              'foodNutrients': [
+                {
+                  'nutrientName': 'Energy (Atwater General Factors)',
+                  'unitName': 'KCAL',
+                  'value': 120,
+                },
+                {
+                  'nutrientName': 'Protein',
+                  'unitName': 'G',
+                  'value': 22.5,
+                },
+              ],
+            },
+          ],
+        })),
+        connectivityCheck: () async => true,
+      );
+      tools = InternetToolLibrary(
+        http: httpClient,
+        now: () => DateTime.utc(2026, 1, 2),
+      );
+      final result = await tools.run('usda_fdc_lookup', {
+        'query': 'chicken breast',
+      });
+      expect(result.ok, isTrue);
+      final food = (result.data!['foods'] as List).single;
+      expect(food['per100g']['kcal'], 120.0);
+      expect(result.sources.single.summary, contains('120 kcal'));
+      expect(result.data!['hasCalories'], isTrue);
+    });
+
+    test('USDA failure falls back to another internet source', () async {
+      httpClient = ToolHttpClient(
+        client: FakeHttp((request) async {
+          if (request.url.host == 'api.nal.usda.gov') {
+            return respond({'foods': []});
+          }
+          return respond({
+            'products': [
+              {
+                'code': '123',
+                'product_name': 'Chicken Breast',
+                'nutriments': {'energy-kcal_100g': 165},
+              },
+            ],
+          });
+        }),
+        connectivityCheck: () async => true,
+        retryDelay: (_) => Duration.zero,
+      );
+      final client = httpClient;
+      final dispatcher = ToolDispatcher(
+        tools: [
+          ...InternetToolLibrary(http: client).tools,
+          ...LocalToolLibrary().tools,
+        ],
+        context: ToolContext(
+          mode: AiMode.api,
+          connectivityCheck: () async => true,
+          http: client,
+        ),
+      );
+      final result = await dispatcher.runStructured('usda_fdc_lookup', {
+        'query': 'chicken breast',
+      });
+      expect(result.ok, isTrue);
+      expect(result.data['fallbackTool'], 'nutrition_lookup');
+      expect(result.data['products'], isNotEmpty);
+      expect(result.errorCode, isNull);
+      expect(result.sources, isNotEmpty);
+    });
+
+    test('nutrition_lookup falls back to USDA when Open Food Facts is empty',
+        () async {
+      httpClient = ToolHttpClient(
+        client: FakeHttp((request) async {
+          if (request.url.host == 'world.openfoodfacts.org') {
+            return respond({'products': []});
+          }
+          return respond({
+            'foods': [
+              {
+                'fdcId': 1,
+                'description': 'Apple, raw',
+                'foodNutrients': [
+                  {
+                    'nutrientName': 'Energy',
+                    'unitName': 'KCAL',
+                    'value': 52,
+                  },
+                ],
+              },
+            ],
+          });
+        }),
+        connectivityCheck: () async => true,
+      );
+      tools = InternetToolLibrary(
+        http: httpClient,
+        now: () => DateTime.utc(2026, 1, 2),
+      );
+      final result = await tools.run('nutrition_lookup', {'query': 'apple'});
+      expect(result.ok, isTrue);
+      expect(result.data!['fallbackSource'], 'USDA FoodData Central');
+      expect(result.sources.single.publisher, 'USDA FoodData Central');
+      expect((result.data!['foods'] as List).single['per100g']['kcal'], 52.0);
+    });
+
     test('exercise lookup returns https article attribution', () async {
       httpClient = ToolHttpClient(
         client: FakeHttp((request) async => respond({
@@ -303,6 +419,70 @@ void main() {
       expect(result.sources, hasLength(1));
       expect(result.sources.single.url, 'https://en.wikipedia.org/wiki/Squat');
       expect(result.sources.single.publisher, 'en.wikipedia.org');
+    });
+
+    test('Google search returns attributed results and kcal snippets', () async {
+      final html = '''
+        <a href="/url?q=${Uri.encodeComponent('https://www.usda.gov/food/apple')}&amp;sa=U">Apple nutrition</a>
+        <span class="VwiC3b">An apple has about 52 kcal per 100 g.</span>
+        <a href="https://en.wikipedia.org/wiki/Banana">Banana</a>
+        <span class="IsZvec">A banana has 89 kcal per 100 g.</span>
+      ''';
+      httpClient = ToolHttpClient(
+        client: FakeHttp((request) async => respondText(html)),
+        connectivityCheck: () async => true,
+      );
+      tools = InternetToolLibrary(
+        http: httpClient,
+        now: () => DateTime.utc(2026, 1, 2),
+      );
+      final result = await tools.run('google_search', {
+        'query': 'apple calories per 100g kcal',
+      });
+      expect(result.ok, isTrue);
+      expect(result.sources, hasLength(2));
+      expect(result.sources.first.url, 'https://www.usda.gov/food/apple');
+      expect(result.sources.first.publisher, 'www.usda.gov');
+      expect(result.sources.first.summary, contains('52 kcal'));
+      expect(result.sources.last.summary, contains('89 kcal'));
+      expect(result.data!['query'], 'apple calories per 100g kcal');
+    });
+
+    test('Google search failure falls back to approved web search', () async {
+      final ddgHtml = '''
+        <a class="result__a" href="https://en.wikipedia.org/wiki/Apple">Apple</a>
+        <a class="result__snippet">An apple has about 52 kcal per 100 g.</a>
+      ''';
+      httpClient = ToolHttpClient(
+        client: FakeHttp((request) async {
+          if (request.url.host == 'www.google.com') {
+            return respondText('<html>No results</html>');
+          }
+          return respondText(ddgHtml);
+        }),
+        connectivityCheck: () async => true,
+        retryDelay: (_) => Duration.zero,
+      );
+      final client = httpClient;
+      final dispatcher = ToolDispatcher(
+        tools: [
+          ...InternetToolLibrary(http: client).tools,
+          ...LocalToolLibrary().tools,
+        ],
+        context: ToolContext(
+          mode: AiMode.local,
+          connectivityCheck: () async => true,
+          http: client,
+        ),
+      );
+      final result = await dispatcher.runStructured('google_search', {
+        'query': 'apple calories',
+      });
+      expect(result.ok, isTrue);
+      expect(result.data['fallbackTool'], 'web_search');
+      expect(result.mode, AiMode.local);
+      expect(result.sources.single.url, 'https://en.wikipedia.org/wiki/Apple');
+      expect(result.errorCode, isNull);
     });
 
     test('failed retrieval returns a structured error with no data', () async {

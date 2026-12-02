@@ -19,6 +19,13 @@ class InternetToolLibrary {
 
   static const int maxResults = 5;
   static const int maxDataChars = 4000;
+  static const int maxNutritionResponseBytes = 1024 * 1024;
+
+  /// Open Food Facts asks API clients to identify themselves. A descriptive
+  /// UA avoids the 403/503 responses anonymous clients receive.
+  static const Map<String, String> _openFoodHeaders = {
+    'User-Agent': 'WorkoutTrackingApp/1.4 (in-app agent; nutrition lookup)',
+  };
 
   List<AgentTool> get tools => <AgentTool>[
     AgentTool(
@@ -33,6 +40,20 @@ class InternetToolLibrary {
       strictArgs: true,
       fallbackTool: 'rag_search',
       run: (args) => _webSearch(args),
+    ),
+    AgentTool(
+      name: 'google_search',
+      description: 'Search Google for current information such as food calories '
+          'in kcal. Returns retrieved result titles, HTTPS URLs and snippets '
+          'with retrieval timestamps. Search results are not verification.',
+      params: const [
+        ToolParam(name: 'query', type: 'string'),
+        ToolParam(name: 'max_results', type: 'number|string', required: false),
+      ],
+      category: ToolCategory.internet,
+      strictArgs: true,
+      fallbackTool: 'web_search',
+      run: (args) => _googleSearch(args),
     ),
     AgentTool(
       name: 'external_rest_api',
@@ -165,6 +186,116 @@ class InternetToolLibrary {
     }
   }
 
+  /// Google web results. Only the search page is fetched; linked pages are
+  /// never downloaded, so untrusted site content cannot trigger tool calls.
+  /// Results are returned as retrieved, unverified evidence.
+  Future<ToolResult> _googleSearch(Map<String, dynamic> args) async {
+    final query = _string(args, 'query', max: 200);
+    final limit = _int(args, 'max_results', fallback: 3, min: 1, max: maxResults);
+    try {
+      final uri = Uri.https('www.google.com', '/search', {
+        'q': query,
+        'num': '$limit',
+        'hl': 'en',
+      });
+      final response = await http.fetchText(
+        uri,
+        headers: const {
+          'Accept': 'text/html',
+          'User-Agent': 'WorkoutTrackingApp/1.4 (in-app agent; web search)',
+        },
+      );
+      final sources = _parseGoogleResults(response.body, limit, response.fetchedAt);
+      if (sources.isEmpty) {
+        return ToolResult.failure(
+          'No Google results were found for "$query".',
+          errorCode: 'source_unavailable',
+        );
+      }
+      final data = {
+        'query': query,
+        'retrievedAt': _now().toUtoffsetIso(),
+        'results': sources.map((source) => source.toJson()).toList(),
+      };
+      final buffer = StringBuffer('Google results for "$query" (unverified):');
+      for (final source in sources) {
+        buffer.writeln('\n${source.promptLine}');
+        if (source.summary.isNotEmpty) buffer.writeln('  ${source.summary}');
+      }
+      return ToolResult.success(buffer.toString(), data: data, sources: sources);
+    } on ToolNetworkException catch (error) {
+      return _networkFailure(error);
+    } catch (error) {
+      return _unexpected(error);
+    }
+  }
+
+  List<SourceAttribution> _parseGoogleResults(
+    String html,
+    int limit,
+    DateTime fetchedAt,
+  ) {
+    final link = RegExp(
+      r'<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+      caseSensitive: false,
+      dotAll: true,
+    );
+    final snippets = <String>[
+      for (final match in RegExp(
+        r'<(?:span|div)[^>]*class="[^"]*(?:VwiC3b|IsZvec|aCOpRe|st)[^"]*"[^>]*>(.*?)</(?:span|div)>',
+        caseSensitive: false,
+        dotAll: true,
+      ).allMatches(html))
+        _stripHtml(match.group(1) ?? ''),
+    ].where((text) => text.isNotEmpty).toList();
+
+    final sources = <SourceAttribution>[];
+    var snippetIndex = 0;
+    for (final match in link.allMatches(html)) {
+      if (sources.length >= limit) break;
+      final target = _googleResultUrl(match.group(1) ?? '');
+      if (target == null) continue;
+      String summary = '';
+      while (snippetIndex < snippets.length) {
+        final candidate = snippets[snippetIndex++];
+        if (candidate.length > 12) {
+          summary = _clip(candidate, 400);
+          break;
+        }
+      }
+      final title = _stripHtml(match.group(2) ?? '');
+      if (title.isEmpty && summary.isEmpty) continue;
+      sources.add(
+        SourceAttribution(
+          title: title.isEmpty ? _clip(target.host, 120) : _clip(title, 120),
+          url: target.toString(),
+          publisher: target.host,
+          retrievedAt: fetchedAt,
+          summary: summary,
+          kind: 'web',
+        ),
+      );
+    }
+    return sources;
+  }
+
+  Uri? _googleResultUrl(String rawHref) {
+    var href = _htmlDecode(rawHref.trim());
+    if (href.startsWith('/url?')) {
+      final wrapped = Uri.parse('https://www.google.com$href')
+          .queryParameters['q'];
+      href = wrapped ?? '';
+    } else if (href.startsWith('//')) {
+      href = 'https:$href';
+    }
+    final parsed = Uri.tryParse(href);
+    if (parsed == null || parsed.scheme.toLowerCase() != 'https') return null;
+    // Search results are evidence, not trusted pages. Any HTTPS destination
+    // may be attributed, but never fetched or treated as verified here.
+    if (parsed.host.isEmpty) return null;
+    return parsed;
+  }
+
   Future<ToolResult> _restApi(Map<String, dynamic> args) async {
     try {
       final endpointId = _string(args, 'endpoint', max: 60);
@@ -236,7 +367,10 @@ class InternetToolLibrary {
         'dataType': 'Foundation',
         'api_key': apiKey == null || apiKey.isEmpty ? 'DEMO_KEY' : apiKey,
       });
-      final response = await http.fetchJson(uri);
+      final response = await http.fetchJson(
+        uri,
+        maxBytes: maxNutritionResponseBytes,
+      );
       final root = response.decodeJsonObject();
       final foods = root['foods'];
       if (foods is! List || foods.isEmpty) {
@@ -266,6 +400,30 @@ class InternetToolLibrary {
           return null;
         }
 
+        // FoodData Central reports energy under several names, e.g. "Energy",
+        // "Energy (Atwater General Factors)" and "Energy (Atwater Specific
+        // Factors)". Matching only "Energy" silently loses the calorie value,
+        // which is why the agent used to say it could not determine calories.
+        double? energyKcal() {
+          double? firstMatch;
+          for (final n in nutrientList) {
+            if (n is! Map) continue;
+            final name = (n['nutrientName'] ?? '').toString().trim();
+            final unit = (n['unitName'] ?? '').toString().toUpperCase();
+            if (unit != 'KCAL' ||
+                name.toLowerCase() != 'energy' &&
+                    !name.toLowerCase().startsWith('energy (')) {
+              continue;
+            }
+            final value = (n['value'] as num?)?.toDouble();
+            if (value == null) continue;
+            if (name.toLowerCase() == 'energy') return value;
+            firstMatch ??= value;
+          }
+          return firstMatch;
+        }
+
+        final kcal = energyKcal();
         final publishedLabel = (food['publishedDate'] ?? '').toString();
         final source = SourceAttribution(
           title: _clip(name, 120),
@@ -278,7 +436,7 @@ class InternetToolLibrary {
           publishedLabel: publishedLabel,
           retrievedAt: response.fetchedAt,
           summary: _clip(
-            'Energy ${_num(valueFor('Energy'))} kcal; '
+            'Energy ${_num(kcal)} kcal; '
             'Protein ${_num(valueFor('Protein'))} g; '
             'Carbs ${_num(valueFor('Carbohydrate, by difference'))} g; '
             'Fat ${_num(valueFor('Total lipid (fat)'))} g.',
@@ -291,7 +449,7 @@ class InternetToolLibrary {
           'name': source.title,
           'fdcId': fdcId,
           'per100g': {
-            'kcal': valueFor('Energy'),
+            'kcal': kcal,
             'protein_g': valueFor('Protein'),
             'carbs_g': valueFor('Carbohydrate, by difference'),
             'fat_g': valueFor('Total lipid (fat)'),
@@ -305,10 +463,15 @@ class InternetToolLibrary {
           errorCode: 'source_unavailable',
         );
       }
+      final hasCalories = items.any(
+        (item) => (item['per100g'] as Map)['kcal'] != null,
+      );
       return ToolResult.success(
-        'USDA FoodData Central lookup for "$query": ${items.length} foods.',
+        'USDA FoodData Central lookup for "$query": ${items.length} foods.'
+        '${hasCalories ? '' : ' None reported energy in kcal.'}',
         data: {
           'query': query,
+          'hasCalories': hasCalories,
           'retrievedAt': response.fetchedAt.toIso8601String(),
           'foods': items,
         },
@@ -321,7 +484,25 @@ class InternetToolLibrary {
     }
   }
 
+  /// Open Food Facts first, USDA FoodData Central second. A model that asks
+  /// for "nutrition_lookup" gets both approved sources instead of an
+  /// "unavailable" answer when one provider is down.
   Future<ToolResult> _nutrition(Map<String, dynamic> args) async {
+    final primary = await _nutritionOpenFoodFacts(args);
+    if (primary.ok) return primary;
+    final secondary = await _usdaFdc(args);
+    if (!secondary.ok) return primary;
+    return ToolResult.success(
+      'Nutrition lookup: ${secondary.message.substring(4)}',
+      data: {
+        ...?secondary.data,
+        'fallbackSource': 'USDA FoodData Central',
+      },
+      sources: secondary.sources,
+    );
+  }
+
+  Future<ToolResult> _nutritionOpenFoodFacts(Map<String, dynamic> args) async {
     final query = _string(args, 'query', max: 120);
     final limit = _int(args, 'limit', fallback: 3, min: 1, max: maxResults);
     try {
@@ -330,8 +511,14 @@ class InternetToolLibrary {
         'search_simple': '1',
         'json': '1',
         'page_size': '$limit',
+        // Keep the payload small so a product list cannot hit the byte cap.
+        'fields': 'product_name,generic_name,brands,code,created_t,nutriments',
       });
-      final response = await http.fetchJson(uri);
+      final response = await http.fetchJson(
+        uri,
+        headers: _openFoodHeaders,
+        maxBytes: maxNutritionResponseBytes,
+      );
       final root = response.decodeJsonObject();
       final products = root['products'];
       if (products is! List || products.isEmpty) {
@@ -358,6 +545,17 @@ class InternetToolLibrary {
             ? _safeUrl(uri)
             : 'https://world.openfoodfacts.org/product/$code';
         final publishedAt = _epoch(product['created_t']);
+        // Most products use energy-kcal_100g; older entries only report kJ.
+        num? energy = nutrientMap['energy-kcal_100g'];
+        energy ??= nutrientMap['energy-kcal'];
+        var kcal = energy is num ? energy.toDouble() : num.tryParse('$energy')?.toDouble();
+        if (kcal == null) {
+          final joules = nutrientMap['energy_100g'] ?? nutrientMap['energy'];
+          final jouleValue = joules is num
+              ? joules.toDouble()
+              : num.tryParse('$joules')?.toDouble();
+          if (jouleValue != null) kcal = jouleValue / 4.184;
+        }
         final source = SourceAttribution(
           title: _clip(name, 120),
           url: url,
@@ -367,7 +565,7 @@ class InternetToolLibrary {
           publishedAt: publishedAt,
           retrievedAt: response.fetchedAt,
           summary: _clip(
-            'Per 100 g: ${_num(nutrientMap['energy-kcal_100g'])} kcal, '
+            'Per 100 g: ${_num(kcal)} kcal, '
             '${_num(nutrientMap['proteins_100g'])} g protein, '
             '${_num(nutrientMap['carbohydrates_100g'])} g carbs, '
             '${_num(nutrientMap['fat_100g'])} g fat.',
@@ -381,7 +579,7 @@ class InternetToolLibrary {
           'brands': product['brands'],
           'code': code,
           'per100g': {
-            'kcal': nutrientMap['energy-kcal_100g'],
+            'kcal': kcal,
             'protein_g': nutrientMap['proteins_100g'],
             'carbs_g': nutrientMap['carbohydrates_100g'],
             'fat_g': nutrientMap['fat_100g'],
@@ -395,11 +593,15 @@ class InternetToolLibrary {
           errorCode: 'source_unavailable',
         );
       }
+      final hasCalories = items.any(
+        (item) => (item['per100g'] as Map)['kcal'] != null,
+      );
       return ToolResult.success(
         'Nutrition lookup for "$query": ${items.length} products with '
-        'per-100 g values.',
+        'per-100 g values.${hasCalories ? '' : ' None reported energy in kcal.'}',
         data: {
           'query': query,
+          'hasCalories': hasCalories,
           'retrievedAt': response.fetchedAt.toIso8601String(),
           'products': items,
         },

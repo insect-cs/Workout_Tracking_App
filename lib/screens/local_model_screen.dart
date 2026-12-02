@@ -301,7 +301,19 @@ class _LocalModelScreenState extends State<LocalModelScreen> {
             color: isSelected ? Colors.white : AppColors.textPrimary,
           )),
       selected: isSelected,
-      onSelected: (_) => _aiModeController.mode = mode,
+      onSelected: (_) async {
+        try {
+          await _aiModeController.requestMode(mode);
+        } catch (error) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('$error'),
+              backgroundColor: AppColors.rose,
+            ),
+          );
+        }
+      },
       selectedColor: mode == AiMode.api ? AppColors.primaryOrange : AppColors.emerald,
       checkmarkColor: Colors.white,
     );

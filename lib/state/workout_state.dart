@@ -857,6 +857,19 @@ class WorkoutState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Replaces a logged session in place (used when the agent appends sets to
+  /// a session already visible in the Logger history).
+  void updateExerciseLog(WorkoutSessionLog log) {
+    final index = _exerciseLogs.indexWhere((item) => item.id == log.id);
+    if (index == -1) {
+      addExerciseLog(log);
+      return;
+    }
+    _exerciseLogs[index] = log;
+    unawaited(_persist());
+    notifyListeners();
+  }
+
   void deleteExerciseLog(String id) {
     _exerciseLogs.removeWhere((l) => l.id == id);
     unawaited(_persist());

@@ -145,6 +145,28 @@ class AppAgentTools {
       run: (args) => _guard(() => _saveWorkout(args)),
     ),
     AgentTool(
+      name: 'log_exercise_set',
+      description:
+          'Log completed sets (reps and weight) into the Logger history, '
+          'creating a session or appending to an existing one. Use this for '
+          'sets actually performed; save_workout only saves a plan.',
+      params: const [
+        ToolParam(name: 'exercise', type: 'string'),
+        ToolParam(name: 'sets', type: 'array<object>', required: false),
+        ToolParam(name: 'reps', type: 'number|string', required: false),
+        ToolParam(name: 'weight_kg', type: 'number|string', required: false),
+        ToolParam(name: 'set_count', type: 'number|string', required: false),
+        ToolParam(name: 'duration_seconds', type: 'number', required: false),
+        ToolParam(name: 'rest_seconds', type: 'number', required: false),
+        ToolParam(name: 'category', type: 'string', required: false),
+        ToolParam(name: 'date', type: 'string', required: false),
+        ToolParam(name: 'notes', type: 'string', required: false),
+        ToolParam(name: 'session_id', type: 'string', required: false),
+        ToolParam(name: 'append', type: 'boolean', required: false),
+      ],
+      run: (args) => _guard(() => _logExerciseSet(args)),
+    ),
+    AgentTool(
       name: 'add_food',
       description: 'Add a food item to one of the hourly meal slots.',
       params: const [
@@ -270,6 +292,234 @@ class AppAgentTools {
     return ToolResult.success(
       'Saved workout "$name" with ${exercises.length} '
       'exercise${exercises.length == 1 ? '' : 's'} for ${_dateKey(date)}.',
+    );
+  }
+
+  /// Logs real, completed sets to the Logger. This is deliberately separate
+  /// from [saveWorkout]: plans go to Saved Workouts, performed sets go to the
+  /// logger history that feeds the progress graphs.
+  Future<ToolResult> _logExerciseSet(Map<String, dynamic> args) async {
+    final exerciseValue = _arg(args, 'exercise') ??
+        _arg(args, 'exercise_name') ??
+        _arg(args, 'target_exercise');
+    final exercise = _requiredString(
+      <String, dynamic>{'exercise': exerciseValue},
+      'exercise',
+      max: 80,
+    );
+    final date = _resolveDate(_arg(args, 'date'));
+    final append = args['append'] is bool
+        ? args['append'] as bool
+        : (_arg(args, 'append')?.toString().toLowerCase() == 'true');
+    final sessionId = _optionalString(args, 'session_id', max: 120);
+    final notes = _optionalString(args, 'notes', max: 300);
+    final category = _optionalString(args, 'category', max: 40);
+
+    final rawSets = _arg(args, 'sets');
+    final setValues = <Map<String, dynamic>>[];
+    if (rawSets is List) {
+      if (rawSets.isEmpty) {
+        throw const ToolArgumentException('sets must contain at least one set.');
+      }
+      if (rawSets.length > maxItemsPerCall) {
+        throw const ToolArgumentException(
+          'Too many sets; at most $maxItemsPerCall per call.',
+        );
+      }
+      for (final raw in rawSets) {
+        if (raw is Map) {
+          setValues.add(Map<String, dynamic>.from(raw));
+        } else if (raw is num) {
+          setValues.add({'reps': raw});
+        } else {
+          throw const ToolArgumentException(
+            'Each set must be an object with reps and optional weight_kg.',
+          );
+        }
+      }
+    } else {
+      final countValue = _coerceNumber(
+        _arg(args, 'set_count') ?? _arg(args, 'number_of_sets') ?? 1,
+        'set_count',
+      );
+      if (countValue == null || countValue < 1 || countValue > maxItemsPerCall) {
+        throw const ToolArgumentException(
+          'set_count must be between 1 and $maxItemsPerCall.',
+        );
+      }
+      final uniform = <String, dynamic>{
+        if (_arg(args, 'reps') != null) 'reps': _arg(args, 'reps'),
+        if (_arg(args, 'weight_kg') != null)
+          'weight_kg': _arg(args, 'weight_kg'),
+        if (_arg(args, 'duration_seconds') != null)
+          'duration_seconds': _arg(args, 'duration_seconds'),
+        if (_arg(args, 'rest_seconds') != null)
+          'rest_seconds': _arg(args, 'rest_seconds'),
+      };
+      for (var i = 0; i < countValue.round(); i++) {
+        setValues.add(uniform);
+      }
+    }
+
+    WorkoutSessionLog? target;
+    if (sessionId != null) {
+      target = _workouts.exerciseLogs
+          .where((log) => log.id == sessionId)
+          .firstOrNull;
+      if (target == null) {
+        throw ToolArgumentException('No logged session has id "$sessionId".');
+      }
+    } else if (append) {
+      final needle = exercise.toLowerCase().trim();
+      target = _workouts.exerciseLogs
+          .where(
+            (log) =>
+                _sameDay(log.timestamp, date) &&
+                log.exerciseName.toLowerCase().trim() == needle,
+          )
+          .firstOrNull;
+    }
+
+    final newSets = <ExerciseSetLog>[
+      for (var index = 0; index < setValues.length; index++)
+        _loggedSetFrom(
+          setValues[index],
+          (target?.sets.length ?? 0) + index + 1,
+          args,
+        ),
+    ];
+    final totalReps = newSets.fold<int>(0, (sum, set) => sum + set.reps);
+    final totalWeight = newSets.fold<double>(0.0, (sum, set) => sum + set.weight);
+    final duration = newSets.fold<int>(
+      0,
+      (sum, set) => sum + set.durationSeconds,
+    );
+
+    if (target == null) {
+      final log = WorkoutSessionLog(
+        id: 'log-agent-${DateTime.now().microsecondsSinceEpoch}',
+        exerciseName: exercise,
+        category: category ?? _exerciseCategory(exercise),
+        timestamp: _timestampFor(date),
+        totalDurationSeconds: duration > 0 ? duration : 300,
+        sets: newSets,
+        notes: notes ?? '',
+      );
+      _workouts.addExerciseLog(log);
+      target = log;
+    } else {
+      final combined = <ExerciseSetLog>[...target.sets, ...newSets];
+      _workouts.updateExerciseLog(
+        target.copyWith(
+          sets: combined,
+          totalDurationSeconds: target.totalDurationSeconds + duration,
+          notes: notes ?? target.notes,
+        ),
+      );
+    }
+
+    return ToolResult.success(
+      'Logged ${newSets.length} set${newSets.length == 1 ? '' : 's'} of '
+      '"$exercise" ($totalReps reps, ${_formatNumber(totalWeight)} kg total) '
+      'to the Logger on ${_dateKey(date)}. Session now has '
+      '${target.sets.length} sets.',
+      data: {
+        'session_id': target.id,
+        'exercise': exercise,
+        'date': _dateKey(date),
+        'set_count': newSets.length,
+        'total_reps': totalReps,
+        'total_volume_kg': totalWeight,
+      },
+    );
+  }
+
+  ExerciseSetLog _loggedSetFrom(
+    Map<String, dynamic> values,
+    int number,
+    Map<String, dynamic> args,
+  ) {
+    final repsRaw = values['reps'] ??
+        values['repetitions'] ??
+        _arg(args, 'reps');
+    final reps = _coerceNumber(repsRaw, 'reps');
+    if (reps == null) {
+      throw ToolArgumentException('Missing reps for set $number.');
+    }
+    if (reps < 0 || reps > 1000) {
+      throw const ToolArgumentException('reps must be between 0 and 1000.');
+    }
+    final weight = _boundedNumber(
+      values['weight_kg'] ??
+          values['weight'] ??
+          _arg(args, 'weight_kg'),
+      'weight_kg',
+      min: 0,
+      max: 1000,
+    ) ?? 0;
+    final duration = _boundedNumber(
+      values['duration_seconds'] ?? _arg(args, 'duration_seconds'),
+      'duration_seconds',
+      min: 0,
+      max: 14400,
+    ) ?? 0;
+    final rest = _boundedNumber(
+      values['rest_seconds'] ?? _arg(args, 'rest_seconds'),
+      'rest_seconds',
+      min: 0,
+      max: 3600,
+    ) ?? 0;
+    final setNumber = _boundedNumber(
+      values['set_number'] ?? values['number'],
+      'set_number',
+      min: 1,
+      max: 1000,
+    );
+    return ExerciseSetLog(
+      setNumber: setNumber?.round() ?? number,
+      weight: weight.toDouble(),
+      reps: reps.round(),
+      durationSeconds: duration.round(),
+      restSeconds: rest.round(),
+      completedAt: DateTime.now(),
+    );
+  }
+
+  double? _boundedNumber(
+    Object? raw,
+    String key, {
+    required double min,
+    required double max,
+  }) {
+    final value = _coerceNumber(raw, key);
+    if (value == null) return null;
+    if (value < min || value > max) {
+      throw ToolArgumentException('$key must be between $min and $max.');
+    }
+    return value.toDouble();
+  }
+
+  String _exerciseCategory(String name) {
+    final needle = name.toLowerCase().trim();
+    for (final exercise in _workouts.exerciseCatalog) {
+      if (exercise.name.toLowerCase().trim() == needle &&
+          exercise.category.isNotEmpty) {
+        return exercise.category;
+      }
+    }
+    return 'Strength';
+  }
+
+  DateTime _timestampFor(DateTime date) {
+    final now = DateTime.now();
+    if (_sameDay(now, date)) return now;
+    return DateTime(
+      date.year,
+      date.month,
+      date.day,
+      now.hour,
+      now.minute,
+      now.second,
     );
   }
 
