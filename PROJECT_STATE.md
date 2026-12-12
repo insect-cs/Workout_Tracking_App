@@ -233,3 +233,31 @@ Patch release on top of v1.4.0.
 - Minimal mode: floating bottom dock hidden while the AI Agent chat is open.
 - Version 1.4.1 (versionCode 6), `UpdateService.currentVersion` 1.4.1.
 - Verification: `flutter analyze` clean; full `flutter test` 434/434 pass; `git diff --check` clean; no credentials/tokens/keystores/env files in tracked files.
+
+### Release v1.4.1 (published Dec 12 2026)
+
+**Status:** Released and uploaded. Working tree clean; `main` synced with `origin/main`.
+
+- **Feature commit:** `c9e5290` — water/Q&A agent tools, diet exports, minimal navigation and v1.4.1.
+- **Build commit:** `3154eca` — enabled core library desugaring and set Android `compileSdk = 37` for the release APK.
+- **Tag:** `v1.4.1` → `3154eca`.
+- **GitHub release:** https://github.com/insect-cs/Workout_Tracking_App/releases/tag/v1.4.1
+- **Assets:** `app-release.apk` (135,437,949 bytes) and `app-release.apk.sha256`.
+- **APK SHA-256:** `D2E722A5850E2800041F27087B9B7426ABB07FD21F9C0B10EFF57B63D0C751E1`
+- **APK metadata:** package `com.insectcs.workoutapp`, versionName `1.4.1`, versionCode `6`, minSdk `24`, targetSdk `36`, compileSdk `37`.
+- **Signing:** release certificate `CN=Workout Tracking`; certificate SHA-256 `c12b84b5dc519c096d3bf1aa3c70c88e747dd0a56c11cf6c0ffc962c7bd00c63`.
+
+#### Security verification before push/release
+
+- No real API keys, tokens, private keys or credentials in tracked files or Git history. The only key-like values are fake fixtures in `test/api_key_service_test.dart`.
+- The real local Gemini key exists only in the git-ignored `env.json`; it was never committed and is not bundled in the APK.
+- `key.properties`, `release-keystore.jks`, `kb.hive` and other local runtime/signing files remain git-ignored.
+- Built APK was scanned for key/token/private-key patterns and inspected for `env`/`key`/`secret`/`token`/`keystore`/`.hive` entries: none found.
+- GitHub release body includes the APK hash and the security statement.
+
+#### Release verification
+
+- `flutter build apk --release` → success.
+- `flutter analyze` → **No issues found** (215.8s).
+- APK signature verified with `apksigner`; package/version inspected with `aapt2`.
+- Downloaded SHA-256 asset matches the local APK hash above.
