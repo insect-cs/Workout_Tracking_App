@@ -90,15 +90,27 @@ abstract final class ThemeController {
     }
   }
 
+  static Future<void> _writeCurrent() {
+    return LocalStore.instance.write(_storeKey, {
+      'mode': mode.value.name,
+      'seed': seed.value.toARGB32(),
+      'paletteName': paletteName.value,
+    });
+  }
+
   static void _persist() {
     if (_suppressPersist) return;
-    unawaited(
-      LocalStore.instance.write(_storeKey, {
-        'mode': mode.value.name,
-        'seed': seed.value.toARGB32(),
-        'paletteName': paletteName.value,
-      }),
-    );
+    unawaited(_writeCurrent());
+  }
+
+  /// Writes the active theme immediately, even when no notifier changed.
+  ///
+  /// Session creation can reload a fresh namespace whose in-memory selection
+  /// already matches the value chosen on Login; an ordinary listener would not
+  /// fire in that case.
+  static Future<void> persistCurrent() async {
+    if (_suppressPersist) return;
+    await _writeCurrent();
   }
 
   static void toggle() {

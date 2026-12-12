@@ -113,6 +113,130 @@ void main() {
     expect(find.text('TIME SLOTS'), findsOneWidget);
   });
 
+  testWidgets('daily and weekly Restore buttons reset both linked goal views', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 4200);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(MaterialApp(home: DietScreen(onBack: () {})));
+    await tester.pumpAndSettle();
+
+    Finder fieldForLabel(String label) {
+      final column = find.ancestor(
+        of: find.text(label),
+        matching: find.byType(Column),
+      );
+      return find.descendant(
+        of: column.first,
+        matching: find.byType(TextField),
+      );
+    }
+
+    Future<void> replaceText(Finder field, String value) async {
+      await tester.ensureVisible(field);
+      await tester.enterText(field, value);
+      await tester.pump();
+    }
+
+    final restoreButtons = find.text('Restore');
+    expect(restoreButtons, findsNWidgets(2));
+
+    // Custom daily values are restored and reflected in weekly targets.
+    await replaceText(fieldForLabel('CALORIE GOAL'), '2500');
+    await replaceText(fieldForLabel('WATER GOAL'), '3000');
+    await replaceText(fieldForLabel('REST GOAL'), '600');
+    await replaceText(fieldForLabel('WEEK CALORIE GOAL'), '15000');
+    await replaceText(fieldForLabel('WEEK WATER GOAL'), '21000');
+    await replaceText(fieldForLabel('WEEK REST GOAL'), '4200');
+
+    await tester.ensureVisible(restoreButtons.first);
+    await tester.tap(restoreButtons.first);
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<TextField>(fieldForLabel('CALORIE GOAL')).controller!.text,
+      '$kDefaultDailyCalorieGoal',
+    );
+    expect(
+      tester.widget<TextField>(fieldForLabel('WATER GOAL')).controller!.text,
+      '$kDefaultDailyWaterGoalMl',
+    );
+    expect(
+      tester.widget<TextField>(fieldForLabel('REST GOAL')).controller!.text,
+      '$kDefaultDailyRestGoalMinutes',
+    );
+    expect(
+      tester
+          .widget<TextField>(fieldForLabel('WEEK CALORIE GOAL'))
+          .controller!
+          .text,
+      '$kDefaultWeeklyCalorieGoal',
+    );
+    expect(
+      tester
+          .widget<TextField>(fieldForLabel('WEEK WATER GOAL'))
+          .controller!
+          .text,
+      '$kDefaultWeeklyWaterGoalMl',
+    );
+    expect(
+      tester
+          .widget<TextField>(fieldForLabel('WEEK REST GOAL'))
+          .controller!
+          .text,
+      '$kDefaultWeeklyRestGoalMinutes',
+    );
+
+    // Change every linked field, then restore from the weekly card.
+    await replaceText(fieldForLabel('CALORIE GOAL'), '2500');
+    await replaceText(fieldForLabel('WATER GOAL'), '3000');
+    await replaceText(fieldForLabel('REST GOAL'), '600');
+    await replaceText(fieldForLabel('WEEK CALORIE GOAL'), '15000');
+    await replaceText(fieldForLabel('WEEK WATER GOAL'), '21000');
+    await replaceText(fieldForLabel('WEEK REST GOAL'), '4200');
+
+    await tester.ensureVisible(restoreButtons.last);
+    await tester.tap(restoreButtons.last);
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<TextField>(fieldForLabel('CALORIE GOAL')).controller!.text,
+      '$kDefaultDailyCalorieGoal',
+    );
+    expect(
+      tester.widget<TextField>(fieldForLabel('WATER GOAL')).controller!.text,
+      '$kDefaultDailyWaterGoalMl',
+    );
+    expect(
+      tester.widget<TextField>(fieldForLabel('REST GOAL')).controller!.text,
+      '$kDefaultDailyRestGoalMinutes',
+    );
+    expect(
+      tester
+          .widget<TextField>(fieldForLabel('WEEK CALORIE GOAL'))
+          .controller!
+          .text,
+      '$kDefaultWeeklyCalorieGoal',
+    );
+    expect(
+      tester
+          .widget<TextField>(fieldForLabel('WEEK WATER GOAL'))
+          .controller!
+          .text,
+      '$kDefaultWeeklyWaterGoalMl',
+    );
+    expect(
+      tester
+          .widget<TextField>(fieldForLabel('WEEK REST GOAL'))
+          .controller!
+          .text,
+      '$kDefaultWeeklyRestGoalMinutes',
+    );
+  });
+
   testWidgets('saving water deducts it from the water intake goal', (
     tester,
   ) async {
@@ -149,6 +273,92 @@ void main() {
     expect(day.caloriesConsumed, 0);
     expect(day.entriesForSlot(13).single.label, 'Water');
     expect(find.text('2000 ml'), findsOneWidget);
+  });
+
+  testWidgets('Food exposes optional Mark this Entry as input', (tester) async {
+    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(MaterialApp(home: DietScreen(onBack: () {})));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('09:00'));
+    await tester.pumpAndSettle();
+
+    final field = find.byKey(const Key('food-marked-as'));
+    expect(field, findsOneWidget);
+    expect(find.text('Mark this Entry as'), findsOneWidget);
+    expect(find.byKey(const Key('food-is-user-input')), findsNothing);
+    expect(
+      tester.widget<TextField>(field).decoration?.hintText,
+      'This will be based on user input',
+    );
+    await tester.enterText(field, 'This will be based on user input');
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(field).controller?.text,
+      'This will be based on user input',
+    );
+  });
+
+  testWidgets('Workout records target muscle exercises and duration', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(MaterialApp(home: DietScreen(onBack: () {})));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('13:00'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Workout'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('workout-target-muscle')), findsOneWidget);
+    expect(
+      find.byKey(const Key('workout-exercises-performed')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('workout-duration')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('workout-target-muscle')),
+      'Chest',
+    );
+    await tester.enterText(
+      find.byKey(const Key('workout-exercises-performed')),
+      'Bench press\nIncline press\nChest fly',
+    );
+    await tester.enterText(find.byKey(const Key('workout-duration')), '45');
+    await tester.tap(find.text('Save to this slot'));
+    await tester.pumpAndSettle();
+
+    final today = DateTime(
+      DateTime.now().year,
+      DateTime.now().month,
+      DateTime.now().day,
+    );
+    final entries = DietState.instance
+        .day(today)
+        .entriesForSlot(13)
+        .where((entry) => entry.type == DietActivityType.workout);
+    expect(entries, hasLength(1));
+    final workout = entries.single;
+    expect(workout.targetMuscle, 'Chest');
+    expect(workout.exercisesPerformed, contains('Bench press'));
+    expect(workout.exercisesPerformed, contains('Incline press'));
+    expect(workout.exercisesPerformed, contains('Chest fly'));
+    expect(workout.workoutDurationMinutes, 45);
+    expect(workout.startedAt, today.add(const Duration(hours: 13)));
+    expect(workout.endedAt, today.add(const Duration(hours: 13, minutes: 45)));
+
+    final restored = DietEntry.fromJson(workout.toJson());
+    expect(restored.targetMuscle, 'Chest');
+    expect(restored.exercisesPerformed, workout.exercisesPerformed);
+    expect(restored.workoutDurationMinutes, 45);
   });
 
   testWidgets('food validation asks for an API key before calling Gemini', (
@@ -254,6 +464,43 @@ void main() {
     expect(summary.entries.length, 2);
   });
 
+  test('daily goal edits update weekly goals and vice versa', () async {
+    final store = DietState.instance;
+    final monday = DateTime(2026, 1, 5);
+    final tuesday = DateTime(2026, 1, 6);
+
+    store.setGoals(
+      tuesday,
+      calorieGoal: 1800,
+      waterGoalMl: 2100,
+      restGoalMinutes: 420,
+    );
+    expect(store.weekGoals(tuesday).calorieGoal, 1800 * 7);
+    expect(store.weekGoals(tuesday).waterGoalMl, 2100 * 7);
+    expect(store.weekGoals(tuesday).restGoalMinutes, 420 * 7);
+
+    store.setWeekGoals(
+      monday,
+      calorieGoal: 14000,
+      waterGoalMl: 17500,
+      restGoalMinutes: 3360,
+    );
+    for (final date in DietState.weekDates(monday)) {
+      expect(store.day(date).calorieGoal, 2000);
+      expect(store.day(date).waterGoalMl, 2500);
+      expect(store.day(date).restGoalMinutes, 480);
+    }
+    expect(store.weekGoals(tuesday).calorieGoal, 14000);
+    expect(store.weekGoals(tuesday).waterGoalMl, 17500);
+    expect(store.weekGoals(tuesday).restGoalMinutes, 3360);
+
+    // Both views survive an app restart / session reload.
+    await store.reload();
+    expect(store.day(monday).calorieGoal, 2000);
+    expect(store.weekGoals(monday).waterGoalMl, 17500);
+    expect(store.buildSummary(monday).weekRestGoalMinutes, 3360);
+  });
+
   test('diet summary CSV contains daily breakdown and activity log', () {
     final store = DietState.instance;
     final today = DateTime(2026, 1, 5);
@@ -279,6 +526,9 @@ void main() {
     expect(csv, contains('█'));
     expect(csv, contains('Rest'));
     expect(csv, contains('450'));
+    // The activity type is shown as a readable label, not the raw enum code.
+    expect(csv, contains('Sleep,Rest,'));
+    expect(csv, isNot(contains(',rest,')));
   });
 
   test('rest goals are editable and persist in daily and weekly state', () {

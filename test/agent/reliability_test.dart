@@ -101,12 +101,24 @@ void main() {
     expect(response.mode, AiMode.api);
   });
 
-  test('internet unavailable -> local fallback, no fabricated data', () async {
+  test('local AI may use a local fallback when offline', () async {
     final d = dispatcher(online: false);
+    d.setMode(AiMode.local);
     final response = await d.runStructured('web_search', {'query': 'squat'});
     expect(response.ok, isTrue);
     expect(response.errorCode, 'offline_fallback');
     expect(response.sources.every((s) => s.url.isEmpty), isTrue);
+  });
+
+  test('API AI never substitutes a local source for a failed internet tool',
+      () async {
+    final d = dispatcher(online: false);
+    d.setMode(AiMode.api);
+    final response = await d.runStructured('web_search', {'query': 'squat'});
+    expect(response.ok, isFalse);
+    expect(response.errorCode, 'offline');
+    expect(response.message, contains('No external information was retrieved'));
+    expect(response.message, isNot(contains('used local tool')));
   });
 
   test('internet unavailable without fallback -> source_unavailable', () async {
@@ -128,7 +140,8 @@ void main() {
     expect(response.sources, isEmpty);
   });
 
-  test('external API failure is structured and falls back locally', () async {
+  test('external API failure is structured and falls back locally in local mode',
+      () async {
     final fake = FakeHttp((request) async => respond({}, status: 500));
     final httpClient = ToolHttpClient(
       client: fake,
@@ -148,6 +161,7 @@ void main() {
       ),
     );
     final d = dispatcher(online: true, tools: [failing], http: httpClient);
+    d.setMode(AiMode.local);
     // dispatcher adds built-in web_search + failing; name collision keeps last.
     final response = await d.runStructured('web_search', {'query': 'squat'});
     expect(response.ok, isTrue);

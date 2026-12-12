@@ -29,17 +29,20 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   final AgentController _controller = AgentController();
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  bool _skipNextPersist = false;
 
   @override
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
     _controller.addListener(_onControllerChanged);
+    AgentHistoryStore.clearVersion.addListener(_onHistoryCleared);
     _restoreFromStore();
   }
 
   @override
   void dispose() {
+    AgentHistoryStore.clearVersion.removeListener(_onHistoryCleared);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _textController.dispose();
@@ -48,6 +51,17 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   }
 
   void _onScroll() {}
+
+  /// Session deletion and "Clear chat" wipe the store; drop the in-memory
+  /// transcript too so the screen cannot re-save or redisplay old messages.
+  void _onHistoryCleared() {
+    if (!mounted) return;
+    _textController.clear();
+    _controller.cancelGeneration();
+    _skipNextPersist = true;
+    _controller.clearConversation();
+    setState(() {});
+  }
 
   void _onControllerChanged() {
     // The transcript, busy flag, pending action and mode all live in the
@@ -65,8 +79,11 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   }
 
   Future<void> _restoreFromStore() async {
+    final clearVersion = AgentHistoryStore.clearVersion.value;
     final history = await AgentHistoryStore.instance.load();
-    if (!mounted) return;
+    if (!mounted || clearVersion != AgentHistoryStore.clearVersion.value) {
+      return;
+    }
     _controller.setMessages([
       for (final message in history?.messages ?? const <AgentChatMessage>[])
         ChatMessage(
@@ -81,6 +98,10 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   }
 
   Future<void> _persistNow() async {
+    if (_skipNextPersist) {
+      _skipNextPersist = false;
+      return;
+    }
     final history = AgentChatHistory(
       messages: [
         for (final message in _controller.messages)
@@ -106,6 +127,12 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
       case 'save_workout':
       case 'delete_workout':
         Navigator.of(context).pushNamed('/saved');
+        break;
+      case 'log_sleep':
+        Navigator.of(context).pushNamed('/diet');
+        break;
+      case 'log_workout':
+        Navigator.of(context).pushNamed('/logger');
         break;
       case 'add_food':
       case 'move_food':
@@ -139,6 +166,38 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
   @override
   Widget build(BuildContext context) {
     final controller = _controller;
+    // The status chip + full-width mode dropdown overflow the app bar on a
+    // typical phone. Keep the same actions but make them compact on screens
+    // narrower than the app's 430px responsive breakpoint.
+    final compact = MediaQuery.sizeOf(context).width < 430;
+    final modeDropdown = DropdownButton<AiMode>(
+      isExpanded: compact,
+      value: controller.mode,
+      items: const [
+        DropdownMenuItem(
+          value: AiMode.api,
+          child: Text('API (Online)'),
+        ),
+        DropdownMenuItem(
+          value: AiMode.local,
+          child: Text('Local (Offline)'),
+        ),
+      ],
+      onChanged: (value) async {
+        if (value == null) return;
+        try {
+          await controller.setMode(value);
+        } catch (error) {
+          if (!context.mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('$error'),
+              backgroundColor: AppColors.rose,
+            ),
+          );
+        }
+      },
+    );
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -146,17 +205,23 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
         title: Text(
           'AI Agent',
           style: GoogleFonts.spaceGrotesk(
-            fontSize: 16,
+            fontSize: compact ? 14 : 16,
             fontWeight: FontWeight.bold,
-            letterSpacing: 0.8,
+            letterSpacing: compact ? 0 : 0.8,
           ),
         ),
         actions: [
           if (controller.mode == AiMode.local)
-            _AgentStatusChip(
-              controller: controller,
-              onTap: _openLocalModel,
-            ),
+            compact
+                ? IconButton(
+                    tooltip: 'Local model status',
+                    icon: const Icon(Icons.memory, size: 18),
+                    onPressed: _openLocalModel,
+                  )
+                : _AgentStatusChip(
+                    controller: controller,
+                    onTap: _openLocalModel,
+                  ),
           PopupMenuButton<String>(
             onSelected: (value) {
               if (value == 'clear') {
@@ -170,33 +235,10 @@ class _AgentChatScreenState extends State<AgentChatScreen> {
               ),
             ],
           ),
-          DropdownButton<AiMode>(
-            value: controller.mode,
-            items: const [
-              DropdownMenuItem(
-                value: AiMode.api,
-                child: Text('API (Online)'),
-              ),
-              DropdownMenuItem(
-                value: AiMode.local,
-                child: Text('Local (Offline)'),
-              ),
-            ],
-            onChanged: (value) async {
-              if (value == null) return;
-              try {
-                await controller.setMode(value);
-              } catch (error) {
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('$error'),
-                    backgroundColor: AppColors.rose,
-                  ),
-                );
-              }
-            },
-          ),
+          if (compact)
+            SizedBox(width: 116, child: modeDropdown)
+          else
+            modeDropdown,
         ],
       ),
       body: SafeArea(
@@ -461,14 +503,18 @@ class _AgentUserBubble extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 260),
-              child: Text(
-                text,
-                style: GoogleFonts.inter(
-                  fontSize: 14,
-                  color: AppColors.onPrimary,
-                  height: 1.45,
+            // Flexible lets a long message wrap instead of pushing the copy
+            // button past the bubble's maxWidth on narrow screens.
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 260),
+                child: Text(
+                  text,
+                  style: GoogleFonts.inter(
+                    fontSize: 14,
+                    color: AppColors.onPrimary,
+                    height: 1.45,
+                  ),
                 ),
               ),
             ),

@@ -421,6 +421,33 @@ void main() {
       expect(result.sources.single.publisher, 'en.wikipedia.org');
     });
 
+    test('Bing web search decodes result URLs and keeps snippets', () async {
+      final encoded = base64Url.encode(
+        utf8.encode('https://www.usda.gov/food/apple'),
+      );
+      final html = '''
+        <li class="b_algo">
+          <h2><a href="https://www.bing.com/ck/a?u=a1$encoded">Apple nutrition</a></h2>
+          <div class="b_caption"><p>An apple has about 52 kcal per 100 g.</p></div>
+        </li>
+      ''';
+      httpClient = ToolHttpClient(
+        client: FakeHttp((request) async => respondText(html)),
+        connectivityCheck: () async => true,
+      );
+      tools = InternetToolLibrary(
+        http: httpClient,
+        now: () => DateTime.utc(2026, 1, 2),
+      );
+      final result = await tools.run('web_search', {'query': 'apple kcal'});
+
+      expect(result.ok, isTrue);
+      expect(result.sources, hasLength(1));
+      expect(result.sources.single.url, 'https://www.usda.gov/food/apple');
+      expect(result.sources.single.publisher, 'www.usda.gov');
+      expect(result.sources.single.summary, contains('52 kcal'));
+    });
+
     test('Google search returns attributed results and kcal snippets', () async {
       final html = '''
         <a href="/url?q=${Uri.encodeComponent('https://www.usda.gov/food/apple')}&amp;sa=U">Apple nutrition</a>

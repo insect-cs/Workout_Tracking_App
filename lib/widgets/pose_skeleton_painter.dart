@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/pose_analysis_service.dart';
+import 'pose_overlay_transform.dart';
 
 /// Draws the 13-joint skeleton over a camera frame or replay video.
 ///
@@ -14,6 +15,14 @@ class PoseSkeletonPainter extends CustomPainter {
   final Color lineColor;
   final Color pointColor;
   final bool showDepth;
+
+  /// Optional source-image scaling/cropping. When omitted, normalized source
+  /// coordinates map directly onto the output (the CameraPreview case). When
+  /// supplied, [PoseOverlayTransform] keeps joints on a `BoxFit`-transformed
+  /// image or video; [sourceAspectRatio] is a convenience for `BoxFit.cover`.
+  final PoseOverlayTransform? overlayTransform;
+  final double? sourceAspectRatio;
+  final BoxFit fit;
 
   /// Minimum landmark score to draw. MoveNet's per-joint scores are often
   /// lower than ML Kit's likelihood, so the live overlay uses a smaller value
@@ -47,6 +56,9 @@ class PoseSkeletonPainter extends CustomPainter {
     this.lineColor = const Color(0xFFFF6B00),
     this.pointColor = const Color(0xFFFFFFFF),
     this.showDepth = true,
+    this.overlayTransform,
+    this.sourceAspectRatio,
+    this.fit = BoxFit.contain,
     this.minConfidence = 0.3,
   });
 
@@ -72,8 +84,33 @@ class PoseSkeletonPainter extends CustomPainter {
     for (final kp in keypoints) kp.name: kp,
   };
 
+  PoseOverlayTransform? _coordinateTransform(Size outputSize) {
+    final explicit = overlayTransform;
+    if (explicit != null) return explicit;
+    final sourceAspectRatio = this.sourceAspectRatio;
+    if (sourceAspectRatio == null) return null;
+    final aspect = sourceAspectRatio.isFinite && sourceAspectRatio > 0
+        ? sourceAspectRatio
+        : 1.0;
+    return PoseOverlayTransform(
+      sourceSize: Size(aspect, 1.0),
+      destinationSize: outputSize,
+      fit: fit,
+    );
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.clipRect(Rect.fromLTWH(0, 0, size.width, size.height));
+    try {
+      _paintPose(canvas, size);
+    } finally {
+      canvas.restore();
+    }
+  }
+
+  void _paintPose(Canvas canvas, Size size) {
     final linePaint = Paint()
       ..color = lineColor.withValues(alpha: 0.85)
       ..strokeWidth = 2.5
@@ -87,6 +124,15 @@ class PoseSkeletonPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
 
     final map = _keypointMap;
+    final coordinateTransform = _coordinateTransform(size);
+
+    Offset project(PoseKeypoint point) {
+      final transform = coordinateTransform;
+      if (transform == null) {
+        return Offset(point.x * size.width, point.y * size.height);
+      }
+      return transform.mapNormalized(point.x, point.y);
+    }
 
     // Draw anatomical connections
     for (final conn in connections) {
@@ -96,8 +142,8 @@ class PoseSkeletonPainter extends CustomPainter {
           b != null &&
           a.confidence >= minConfidence &&
           b.confidence >= minConfidence) {
-        final p1 = Offset(a.x * size.width, a.y * size.height);
-        final p2 = Offset(b.x * size.width, b.y * size.height);
+        final p1 = project(a);
+        final p2 = project(b);
         canvas.drawLine(p1, p2, glowPaint);
         canvas.drawLine(p1, p2, linePaint);
       }
@@ -106,7 +152,7 @@ class PoseSkeletonPainter extends CustomPainter {
     // Draw skeletal keypoints. Colour and radius carry the relative depth.
     for (final kp in keypoints) {
       if (kp.confidence >= minConfidence) {
-        final pos = Offset(kp.x * size.width, kp.y * size.height);
+        final pos = project(kp);
         final nodeColor = showDepth ? depthColor(kp.z, pointColor) : pointColor;
         final radius = showDepth ? depthRadius(kp.z) : _baseRadius;
 
@@ -130,10 +176,33 @@ class PoseSkeletonPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(PoseSkeletonPainter oldDelegate) =>
-      oldDelegate.keypoints != keypoints ||
-      oldDelegate.showDepth != showDepth ||
-      oldDelegate.minConfidence != minConfidence ||
-      oldDelegate.lineColor != lineColor ||
-      oldDelegate.pointColor != pointColor;
+  bool shouldRepaint(PoseSkeletonPainter oldDelegate) {
+    if (oldDelegate.showDepth != showDepth ||
+        oldDelegate.minConfidence != minConfidence ||
+        oldDelegate.lineColor != lineColor ||
+        oldDelegate.pointColor != pointColor ||
+        oldDelegate.fit != fit ||
+        oldDelegate.sourceAspectRatio != sourceAspectRatio ||
+        !identical(oldDelegate.overlayTransform, overlayTransform)) {
+      return true;
+    }
+    return !_keypointsEqual(oldDelegate.keypoints, keypoints);
+  }
+
+  static bool _keypointsEqual(List<PoseKeypoint> a, List<PoseKeypoint> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final left = a[i];
+      final right = b[i];
+      if (left.name != right.name ||
+          left.x != right.x ||
+          left.y != right.y ||
+          left.confidence != right.confidence ||
+          left.z != right.z) {
+        return false;
+      }
+    }
+    return true;
+  }
 }

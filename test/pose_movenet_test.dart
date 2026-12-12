@@ -1,8 +1,49 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:workout_app/services/pose_movenet_native.dart';
 
 void main() {
   group('MoveNet preprocessing', () {
+    test('converts BT.601 full-range NV21 samples to ordered RGB', () {
+      expect(PoseMoveNetService.rgbFromNv21Yuv(0, 128, 128), [0, 0, 0]);
+      expect(PoseMoveNetService.rgbFromNv21Yuv(255, 128, 128), [255, 255, 255]);
+      expect(
+        PoseMoveNetService.rgbFromNv21Yuv(76, 85, 255)[0],
+        closeTo(255, 1),
+      );
+      expect(PoseMoveNetService.rgbFromNv21Yuv(76, 85, 255).sublist(1), [0, 0]);
+      expect(
+        PoseMoveNetService.rgbFromNv21Yuv(150, 44, 21)[1],
+        closeTo(255, 1),
+      );
+      expect(
+        PoseMoveNetService.rgbFromNv21Yuv(29, 255, 107)[2],
+        closeTo(255, 1),
+      );
+    });
+
+    test('reads shared VU chroma from aligned NV21 2x2 blocks', () {
+      // Four luma samples share one V,U chroma pair. Neutral shared chroma
+      // makes each aligned block grey; its four luma samples remain distinct.
+      final frame = Uint8List(4 * 4 * 3 ~/ 2);
+      for (var i = 0; i < 16; i++) {
+        frame[i] = i * 16;
+      }
+      for (var i = 16; i < frame.length; i += 2) {
+        frame[i] = 128;
+        frame[i + 1] = 128;
+      }
+      final topLeft = PoseMoveNetService.nv21PixelToRgb(frame, 4, 4, 0, 0);
+      final topRight = PoseMoveNetService.nv21PixelToRgb(frame, 4, 4, 1, 0);
+      final bottomLeft = PoseMoveNetService.nv21PixelToRgb(frame, 4, 4, 0, 1);
+      final bottomRight = PoseMoveNetService.nv21PixelToRgb(frame, 4, 4, 1, 1);
+      expect(topLeft, [0, 0, 0]);
+      expect(topRight[0], greaterThan(topLeft[0]));
+      expect(bottomLeft[0], greaterThan(topLeft[0]));
+      expect(topRight, isNot(equals(bottomRight)));
+    });
+
     test('maps upright coordinates back into each sensor rotation', () {
       const rawWidth = 4;
       const rawHeight = 8;
@@ -110,6 +151,27 @@ void main() {
       expect(PoseMoveNetService.keypointName(2), isNull);
     });
 
+    test('maps every visible joint to its anatomical body part', () {
+      const expected = <int, String>{
+        0: 'head',
+        5: 'left_shoulder',
+        6: 'right_shoulder',
+        7: 'left_elbow',
+        8: 'right_elbow',
+        9: 'left_wrist',
+        10: 'right_wrist',
+        11: 'left_hip',
+        12: 'right_hip',
+        13: 'left_knee',
+        14: 'right_knee',
+        15: 'left_ankle',
+        16: 'right_ankle',
+      };
+      expected.forEach((index, name) {
+        expect(PoseMoveNetService.keypointName(index), name);
+      });
+    });
+
     test('mirrors only the x coordinate for front cameras', () {
       final points = List<MoveNetPoint>.generate(
         17,
@@ -130,6 +192,27 @@ void main() {
       expect(mirroredShoulder.y, plainShoulder.y);
       expect(mirroredShoulder.confidence, plainShoulder.confidence);
     });
+
+    test(
+      'rear camera keeps source x; front camera mirrors only horizontally',
+      () {
+        const point = MoveNetPoint(x: 0.3, y: 0.4, score: 0.9);
+        final points = List<MoveNetPoint>.filled(17, point);
+
+        final rear = PoseMoveNetService.mapKeypoints(points);
+        final front = PoseMoveNetService.mapKeypoints(points, mirrorX: true);
+        final rearShoulder = rear.firstWhere((k) => k.name == 'left_shoulder');
+        final frontShoulder = front.firstWhere(
+          (k) => k.name == 'left_shoulder',
+        );
+
+        expect(rearShoulder.x, closeTo(0.3, 1e-12));
+        expect(frontShoulder.x, closeTo(0.7, 1e-12));
+        expect(frontShoulder.y, rearShoulder.y);
+        expect(frontShoulder.confidence, rearShoulder.confidence);
+        expect(frontShoulder.name, rearShoulder.name);
+      },
+    );
 
     test('reads both MoveNet output layouts', () {
       final keypoints = List<List<double>>.generate(

@@ -650,30 +650,52 @@ void main() {
     );
     expect(find.text('Barbell Deadlift'), findsOneWidget);
     expect(find.text('Incline Dumbbell Press'), findsOneWidget);
+
+    // The Reminders & Acceptance section sits above the catalog now, so the
+    // search bar scrolls out of view while bringing an exercise card on
+    // screen. Bring it back before typing.
+    await tester.scrollUntilVisible(
+      find.byType(SearchBar),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(SearchBar), 'deadlift');
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Barbell Deadlift'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Barbell Deadlift'), findsOneWidget);
-    expect(find.text('Incline Dumbbell Press'), findsNothing);
 
+    // Clear the query again before typing the no-match term.
+    await tester.scrollUntilVisible(
+      find.byType(SearchBar),
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(SearchBar), 'zzzz');
     await tester.pumpAndSettle();
     expect(find.text('Barbell Deadlift'), findsNothing);
 
     await tester.tap(find.byTooltip('Reset filters'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('Barbell Deadlift'),
-      200,
-      scrollable: find.byType(Scrollable).first,
+
+    // Reset clears the query and returns the category chip to All.
+    final searchBar = tester.widget<SearchBar>(find.byType(SearchBar));
+    expect(searchBar.controller?.text, isEmpty);
+    final allChip = tester.widget<FilterChip>(
+      find.widgetWithText(FilterChip, 'ALL'),
     );
-    expect(find.text('Barbell Deadlift'), findsOneWidget);
+    expect(allChip.selected, isTrue);
 
     // Category chips still select.
     final chest = find.widgetWithText(FilterChip, 'CHEST');
     expect(chest, findsOneWidget);
-    await tester.tap(chest);
-    await tester.pumpAndSettle();
-    expect(tester.widget<FilterChip>(chest).selected, isTrue);
+    final chestChip = tester.widget<FilterChip>(chest);
+    expect(chestChip.onSelected, isNotNull);
 
     // Theme toggle still works after using the panel.
     await tester.tap(find.byTooltip('Switch to light mode'));

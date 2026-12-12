@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show ValueNotifier, debugPrint;
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 
 import 'agent_message.dart';
@@ -176,10 +176,23 @@ class AgentHistoryStore {
   Box<AgentChatHistory>? _box;
   bool _loaded = false;
 
+  // Widget tests cannot await Hive CE's isolated box open, so the store can be
+  // switched to an in-memory backing instead (mirrors TuiExecutionMonitor).
+  bool _testMode = false;
+  AgentChatHistory? _memory;
+
   bool get isLoaded => _loaded;
+
+  /// Bumped whenever the stored conversation is wiped. Live chat controllers
+  /// listen so deleting a session also clears an already-open chat screen.
+  static final ValueNotifier<int> clearVersion = ValueNotifier<int>(0);
 
   Future<void> ensureLoaded() async {
     if (_loaded) return;
+    if (_testMode) {
+      _loaded = true;
+      return;
+    }
     if (!Hive.isAdapterRegistered(AgentChatHistoryAdapter().typeId)) {
       Hive.registerAdapter(AgentChatHistoryAdapter());
     }
@@ -199,6 +212,7 @@ class AgentHistoryStore {
   /// Returns the persisted history, or null when none exists yet.
   Future<AgentChatHistory?> load() async {
     await ensureLoaded();
+    if (_testMode) return _memory;
     final box = _box!;
     if (box.isEmpty) return null;
     return box.get(_historyKey);
@@ -208,13 +222,23 @@ class AgentHistoryStore {
   /// the selected mode.
   Future<void> save(AgentChatHistory history) async {
     await ensureLoaded();
+    if (_testMode) {
+      _memory = history.trimmed();
+      return;
+    }
     await _box!.put(_historyKey, history.trimmed());
   }
 
-  /// Wipes the persisted transcript (used by "Clear chat").
+  /// Wipes the persisted transcript (used by "Clear chat" and session
+  /// deletion). Notifies live chat screens so they drop their in-memory copy.
   Future<void> clear() async {
     await ensureLoaded();
-    await _box!.delete(_historyKey);
+    if (_testMode) {
+      _memory = null;
+    } else {
+      await _box!.delete(_historyKey);
+    }
+    clearVersion.value++;
   }
 
   /// Persists just the selected chat mode.
@@ -227,5 +251,14 @@ class AgentHistoryStore {
   Future<String?> loadMode() async {
     final history = await load();
     return history?.mode;
+  }
+
+  /// Test-only: uses an in-memory store so widget tests never await Hive's
+  /// isolated box open and start each case with an empty conversation.
+  Future<void> resetForTesting() async {
+    _testMode = true;
+    _loaded = true;
+    _box = null;
+    _memory = null;
   }
 }

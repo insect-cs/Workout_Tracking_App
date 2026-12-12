@@ -105,17 +105,20 @@ class ExportCharts {
     PdfColor actualColor = PdfColors.orange,
     PdfColor targetColor = PdfColors.grey400,
     double height = 100,
+    bool showValues = false,
+    String valueSuffix = '',
   }) {
     if (points.isEmpty) {
       return barChart(const [], height: height);
     }
-    final shown = points.length > 12 ? points.sublist(points.length - 12) : points;
+    final shown = points.length > 12
+        ? points.sublist(points.length - 12)
+        : points;
     final max = shown.fold<double>(
       0,
-      (current, point) =>
-          point.actual > current
-              ? point.actual
-              : (point.target > current ? point.target : current),
+      (current, point) => point.actual > current
+          ? point.actual
+          : (point.target > current ? point.target : current),
     );
     final safeMax = max <= 0 ? 1.0 : max;
     const columnWidth = 34.0;
@@ -138,6 +141,14 @@ class ExportCharts {
                 child: pw.Column(
                   mainAxisAlignment: pw.MainAxisAlignment.end,
                   children: [
+                    if (showValues) ...[
+                      pw.Text(
+                        '${_formatValue(point.actual)}$valueSuffix',
+                        style: const pw.TextStyle(fontSize: 7),
+                        textAlign: pw.TextAlign.center,
+                      ),
+                      pw.SizedBox(height: 2),
+                    ],
                     pw.Row(
                       mainAxisAlignment: pw.MainAxisAlignment.center,
                       crossAxisAlignment: pw.CrossAxisAlignment.end,
@@ -192,7 +203,10 @@ class ExportCharts {
 
   /// `2026-01-05` / `05/01/2026` -> `01/05`; short labels are kept as-is.
   static String _shortLabel(String label) {
-    final parts = label.split(RegExp(r'[-/ ]')).where((p) => p.isNotEmpty).toList();
+    final parts = label
+        .split(RegExp(r'[-/ ]'))
+        .where((p) => p.isNotEmpty)
+        .toList();
     if (parts.length >= 3) return '${parts[parts.length - 2]}/${parts.last}';
     return label.length > 7 ? '${label.substring(0, 6)}…' : label;
   }

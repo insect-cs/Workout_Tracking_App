@@ -28,8 +28,9 @@ class ToolContext {
   /// True unless the user/app has disabled internet tools entirely.
   bool allowInternet;
 
-  /// Local and API models can both request internet tools; mode only affects
-  /// prompt size/history length, never tool availability.
+  /// Both modes can request any registered tool. Mode additionally controls
+  /// fallbacks: API mode never substitutes a local source for a failed
+  /// external lookup, while local mode may fall back to on-device tools.
   void setMode(AiMode newMode) => mode = newMode;
 
   Future<bool> isOnline() async {
@@ -364,6 +365,7 @@ class ToolDispatcher extends ToolRegistry {
     final query = rawQuery?.toString().trim() ?? '';
     if (query.isEmpty) return null;
 
+    final apiMode = context.mode == AiMode.api;
     final visited = <String>{tool.name};
     var current = tool;
     while (true) {
@@ -371,6 +373,11 @@ class ToolDispatcher extends ToolRegistry {
       if (name == null || !visited.add(name)) return null;
       final fallback = find(name);
       if (fallback == null) return null;
+      // API mode answers from external sources only. A failed internet tool
+      // may retry another internet source, but never silently becomes a local
+      // answer (get_day_log/rag_search/calculators). This keeps the TUI honest
+      // instead of reporting "Internet source unavailable; used local tool".
+      if (apiMode && !fallback.requiresNetwork) continue;
 
       if (fallback.requiresNetwork &&
           (!await context.isOnline() || !context.allowInternet)) {

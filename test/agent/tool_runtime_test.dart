@@ -97,15 +97,23 @@ void main() {
     expect(result.message, contains('local squat'));
   });
 
-  test('internet tools require connectivity and never fabricate data', () async {
-    final result = await dispatcher([
-      localTool,
-      internetTool,
-    ]).runStructured('web_probe', {'query': 'squat'});
+  test('local mode may fall back to a local tool when offline', () async {
+    final d = dispatcher([localTool, internetTool]);
+    d.setMode(AiMode.local);
+    final result = await d.runStructured('web_probe', {'query': 'squat'});
     expect(result.ok, isTrue);
     expect(result.errorCode, 'offline_fallback');
     expect(result.message, contains('local squat'));
     expect(result.data['fallbackTool'], 'local_echo');
+  });
+
+  test('API mode does not use local fallback tools', () async {
+    final d = dispatcher([localTool, internetTool]);
+    d.setMode(AiMode.api);
+    final result = await d.runStructured('web_probe', {'query': 'squat'});
+    expect(result.ok, isFalse);
+    expect(result.errorCode, 'offline');
+    expect(result.message, isNot(contains('local squat')));
   });
 
   test('offline internet tool without a fallback reports source_unavailable',

@@ -1,11 +1,14 @@
 import 'package:flutter/foundation.dart';
 
+import '../agent/agent_history_store.dart';
+import '../agent/tui_execution.dart';
 import '../services/api_key_service.dart';
 import '../services/local_store.dart';
 import '../theme/theme_controller.dart';
 import '../widgets/fitness_avatar.dart';
 import 'diet_state.dart';
 import 'guest_seed.dart';
+import 'navigation_preferences.dart';
 import 'workout_state.dart';
 
 enum SessionKind { guest, newUser }
@@ -17,7 +20,11 @@ enum SessionKind { guest, newUser }
 /// edits before *Save Changes* is pressed.
 @immutable
 class ProfileData {
-  const ProfileData({required this.name, required this.gender, this.avatarId = ''});
+  const ProfileData({
+    required this.name,
+    required this.gender,
+    this.avatarId = '',
+  });
 
   /// Empty draft used before the panel is seeded from the saved profile.
   static const ProfileData empty = ProfileData(name: '', gender: null);
@@ -76,9 +83,8 @@ abstract final class SessionState {
 
   /// Gender chosen by a new user via the avatar onboarding step. Null for
   /// guest sessions and before the user picks one.
-  static final ValueNotifier<FitnessAvatarGender?> gender = ValueNotifier<
-    FitnessAvatarGender?
-  >(null);
+  static final ValueNotifier<FitnessAvatarGender?> gender =
+      ValueNotifier<FitnessAvatarGender?>(null);
 
   /// Avatar catalog id chosen in profile settings (empty = the gender's
   /// default avatar). Persisted with the session so it survives a restart.
@@ -123,6 +129,10 @@ abstract final class SessionState {
     }
     gender.value = restoredGender;
     avatarId.value = _session?['avatarId'] as String? ?? '';
+    // Navigation style is a separate preference in the same encrypted store;
+    // restoring it here keeps "Default for existing users" true on first boot
+    // and restores the saved choice on every restart.
+    await NavigationPreferences.reload();
   }
 
   /// Creates the only allowed session. Returns false if one already exists.
@@ -134,6 +144,13 @@ abstract final class SessionState {
     FitnessAvatarGender? gender,
   }) async {
     if (_session != null) return false;
+
+    // Login's palette choice belongs to the newly created session. Session
+    // reloading starts from defaults and reads the fresh namespace, so carry
+    // the currently selected palette across and reapply it afterwards.
+    final currentMode = ThemeController.mode.value;
+    final currentSeed = ThemeController.seed.value;
+    final currentPaletteName = ThemeController.paletteName.value;
 
     final namespace = _storageName(selected);
     final otherNamespace = selected == SessionKind.guest
@@ -153,11 +170,17 @@ abstract final class SessionState {
     }
     await _reloadAppState(selected);
 
+    if (selected == SessionKind.newUser) {
+      ThemeController.mode.value = currentMode;
+      ThemeController.seed.value = currentSeed;
+      ThemeController.paletteName.value = currentPaletteName;
+      await ThemeController.persistCurrent();
+    }
+
     final storedName = selected == SessionKind.newUser
         ? (name?.trim() ?? '')
         : '';
-    final storedGender =
-        selected == SessionKind.newUser ? gender : null;
+    final storedGender = selected == SessionKind.newUser ? gender : null;
     // Registration only picks a gender, so the stored avatar is that gender's
     // default style; it can be changed later in profile settings.
     final storedAvatarId = storedGender == null
@@ -197,8 +220,7 @@ abstract final class SessionState {
     final nextGender = gender ?? SessionState.gender.value;
     // Normalise the avatar against the final gender so a stale or mismatched
     // id can never be written (unknown ids resolve to the gender default).
-    final nextAvatarId =
-        avatarId ?? SessionState.avatarId.value;
+    final nextAvatarId = avatarId ?? SessionState.avatarId.value;
     final resolvedAvatarId = resolveAvatar(
       avatarId: nextAvatarId,
       gender: nextGender,
@@ -218,7 +240,8 @@ abstract final class SessionState {
         final stored = LocalStore.instance.readGlobalMap(LocalStore.sessionKey);
         if (stored?['name'] != nextName ||
             stored?['gender'] != (nextGender?.name ?? '') ||
-            stored?['avatarId'] != (nextGender == null ? '' : resolvedAvatarId)) {
+            stored?['avatarId'] !=
+                (nextGender == null ? '' : resolvedAvatarId)) {
           debugPrint('[SessionState] profile update did not persist');
           return false;
         }
@@ -229,8 +252,7 @@ abstract final class SessionState {
     }
     displayName.value = nextName;
     SessionState.gender.value = nextGender;
-    SessionState.avatarId.value =
-        nextGender == null ? '' : resolvedAvatarId;
+    SessionState.avatarId.value = nextGender == null ? '' : resolvedAvatarId;
     return true;
   }
 
@@ -278,10 +300,8 @@ abstract final class SessionState {
   /// Permanently removes the only session and all of its local data.
   static Future<void> deleteSession() async {
     if (_session == null) return;
-    await LocalStore.instance.deleteNamespace(LocalStore.guestNamespace);
-    await LocalStore.instance.deleteNamespace(LocalStore.newUserNamespace);
-    await ApiKeyStore.instance.clear();
-    await LocalStore.instance.deleteGlobal(LocalStore.sessionKey);
+    // Drop the active session first so the UI immediately returns to the
+    // login gate; the data cleanup below can take longer (Hive/secure storage).
     _session = null;
     kind.value = null;
     displayName.value = '';
@@ -289,6 +309,16 @@ abstract final class SessionState {
     avatarId.value = '';
     signedIn.value = false;
     LocalStore.instance.setNamespace(LocalStore.guestNamespace);
+
+    await LocalStore.instance.deleteNamespace(LocalStore.guestNamespace);
+    await LocalStore.instance.deleteNamespace(LocalStore.newUserNamespace);
+    await ApiKeyStore.instance.clear();
+    // The agent chat and TUI logs live in their own Hive boxes, outside the
+    // session-namespaced LocalStore. Wipe them explicitly so a new user never
+    // inherits the deleted user's conversation or tool-execution history.
+    await AgentHistoryStore.instance.clear();
+    await TuiExecutionMonitor.instance.clear();
+    await LocalStore.instance.deleteGlobal(LocalStore.sessionKey);
     await LocalStore.instance.flush();
   }
 
@@ -297,6 +327,7 @@ abstract final class SessionState {
       WorkoutState.instance.reload(withDemoData: selected == SessionKind.guest),
       DietState.instance.reload(),
       ThemeController.reload(),
+      NavigationPreferences.reload(),
       ApiKeyStore.instance.ensureLoaded(),
     ]);
   }
@@ -310,5 +341,6 @@ abstract final class SessionState {
     avatarId.value = '';
     signedIn.value = false;
     LocalStore.instance.setNamespace(LocalStore.guestNamespace);
+    NavigationPreferences.resetForTesting();
   }
 }

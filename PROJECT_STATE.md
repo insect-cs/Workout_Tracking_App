@@ -1,170 +1,235 @@
-﻿# Project State
+﻿# Project State: Phase 5 AI Knowledge Base & Capability Validation
 
-## Project
-- **Name:** workout_app
-- **Path:** local checkout of this repository (absolute machine path intentionally not recorded)
-- **Type:** Flutter app (Android/iOS/macOS/Windows/Linux/web)
-- **Flutter SDK:** stable channel 3.47.9 (Dart 3.13.7)
-- **Git:** origin `https://github.com/insect-cs/Workout_Tracking_App.git`; rebuild commit `69d3614` (Release v1.4.0 rebuild) on `main`, tag `v1.4.0` moved to it and pushed.
-- **Release:** v1.4.0 (versionCode 5), published 2026-12-02:
-  https://github.com/insect-cs/Workout_Tracking_App/releases/tag/v1.4.0
-- **APK:** `app-release.apk` (134,600,332 bytes) plus `app-release.apk.sha256`; SHA-256 `d11e109f6ebb9acf7e2890f59ae1c7255a836522d0a7a1cb4d253e51d4c91105`; signed with the existing release certificate (`c12b84b5dc519c096d3bf1aa3c70c88e747dd0a56c11cf6c0ffc962c7bd00c63`).
-- **Security review:** final source, staged diff, full Git history and APK scanned — no credentials found. `env.json`, `key.properties`, `*.jks`, `kb.hive` and `kb.lock` remain git-ignored and are absent from the `v1.4.0` tree.
-- **Last verified:** Dec 02 2026 — `flutter analyze` clean; `flutter test` 302 tests pass; v1.4.0 APK rebuilt with the agent fixes below, signature-verified and secret-scanned from the final source tree.
+**Date:** Thu Dec 10 2026
+**Status:** Implementation Complete - all 409 tests pass, Flutter analyze clean.
 
-## Stack / key deps
-- flutter_llama (native GGUF inference, MethodChannel-only, no web platform)
-- flutter_gemma 1.11.4 (has web impl, but .task/.litertlm only — no GGUF)
-- llamadart 0.23.1 (candidate for web GGUF inference via WebGPU bridge — not yet adopted)
-- http 1.6.0 (chunked browser delivery confirmed)
-- Hive CE (encrypted local storage), flutter_secure_storage
-- path_provider, file_picker
+---
 
-## What's done (working)
-### Agent UI
-- `lib/agent/agent_controller.dart` — lazy `service` getter
-- `lib/screens/agent_chat_screen.dart` — `_onControllerChanged` calls `setState(() {})` + post-frame auto-scroll
-- `ApiAgentLlm.isReady()` gets `.timeout(Duration(seconds: 5))`; tests reset `ApiKeyStore.instance.resetForTesting()`
+## Implementation Summary
 
-### Internet-Enabled Tool Execution Runtime (agent/tools + networking)
-- **Central registry + dispatcher** (`lib/agent/agent_tool.dart`, `lib/agent/tool_dispatcher.dart`): `ToolRegistry` name→callback; `ToolDispatcher` validates strict JSON args, enforces `allowedModes`, checks connectivity for `ToolCategory.internet`, produces `ToolResponse` JSON, safe `unsupported_tool`/`invalid_arguments` errors, and `_fallback` to local `rag_search`. Only registered tools run — no shell, no scripts, no eval. Both `AiMode.local` (GGUF) and `AiMode.api` may request all tools.
-- **Tools**: `AppAgentTools` (7 app tools, never raw Hive) + `LocalToolLibrary` (`rag_search`, `get_workout_history`, `get_diet_history`, `calculate_bmr`, `calculate_tdee`, `calculate_calories`, `calculate_protein`, `generate_workout`, `validate_workout`, `analyze_nutrition`, `analyze_structured_data` whitelist) + `InternetToolLibrary` (`web_search`, `external_rest_api`, `nutrition_lookup`, `usda_fdc_lookup`, `exercise_lookup`, `research_lookup`, `compare_sources`).
-- **Secure networking** (`lib/agent/tool_network.dart`): `ToolHttpClient` HTTPS-only, `ToolNetworkPolicy` allowlist + `ApprovedEndpoint`s, manual validated redirects, timeouts, controlled GET retry for transient/`rateLimited`, `maxBytes`, `ToolCredentialStore` (Flutter Secure Storage, named refs only, never logged), `ToolConnectivity`. Android `INTERNET` + `ACCESS_NETWORK_STATE`.
-- **Source attribution** (`lib/agent/tool_source.dart`): `SourceAttribution` URL/publisher/publishedAt+label/retrievedAt/`provenance`.
-- **Source verification** (`lib/agent/source_verification.dart`): `TrustedSourceRegistry` (USDA FDC, NCBI/PubMed, CDC, FDA, WHO, NHS, Cochrane, gov/edu…); `SourceVerifier` → `verified/retrieved/unverified/unsupported/outdated/conflicting/single_source/unavailable/local_source`; search result ≠ verified; multi-source preference for health claims.
-- **Untrusted content** (`agent_service.dart`, `agent_prompt.dart`): retrieved data wrapped `UNTRUSTED_RETRIEVED_CONTENT_*`, `_scrub` removes credential keys, rules forbid following injected instructions / revealing secrets, retrieved vs AI-generated, honest unavailable/unverified.
+### Modified File: `lib/services/performance_grading_engine.dart`
 
-### Live TUI Execution Monitor
-- **Core** (`lib/agent/tui_execution.dart`): `TuiExecutionMonitor` `ChangeNotifier` + broadcast `Stream`; `TuiExecutionStatus` pending/running/completed/failed/cancelled; `TuiStage` (8 internet stages + local + terminal); immutable `TuiExecutionRecord`; unique ids, per-id updates, `cancelAllActive`, `recoverInterrupted`, retention; `TuiExecutionRecordAdapter` Hive typeId **43**; sanitization; persisted in Hive `tui_executions`.
-- **Instrumentation**: `ToolDispatcher` emits stages + `executionId`; `ToolResponse.executionId`; `ToolAction.executionId`; `AgentService` appends `generatingFinalResponse`.
-- **TUI storage** (`lib/agent/tui_storage.dart` + `_io`/`_stub`, `tui_storage_usage.dart` + `_io`/`_stub`): app-private `<appSupport>/tui/{execution_logs,temp,cache,downloads}`; per-execution temp; active-execution tracking; actual byte count; `clearTuiMemory` clears TUI only, never GGUF/RAG/Hive app data/profiles/secure/tool defs. Web stub.
-- **Reliability**: connectivity re-check + `onConnectivityChanged`; timeouts/API failure/rate-limit; controlled retries; local fallback; temp cleanup success+failure; interrupted recovery; configurable retention; tool-output validation before model; honest unavailable/unverified.
-- **UI**: `lib/widgets/tui_execution_panel.dart` compact expandable terminal panel; live strip + per-message panels in `agent_chat_screen.dart`; source links; non-blocking. `lib/screens/tui_settings_screen.dart` (`/tui`): runtime status, connectivity, local/internet tools, history, stats, actual TUI storage bytes + **Clear TUI Memory** + confirmation. **TUI SETTINGS** card on Home (`home_screen.dart`, `main_shell.dart`). Dark brown/peach `AppColors`, monospace, `AnimatedSize`/`AnimatedRotation`, responsive 430px.
+All 10 requirements from the Phase 4 objective are satisfied:
 
-### Download UI + survival
-- `lib/ai/model_download_controller.dart` — background singleton ChangeNotifier; screen is listener-only, never cancels on dispose
-- `lib/screens/local_model_screen.dart` — inline tile progress + cancel button
-- Regression tests: `test/model_download_controller_test.dart` (2 tests pass)
+| # | Requirement | Implementation Status |
+|---|-------------|----------------------|
+| 1 | Exercise grading uses unique completed workout sessions | ✅ Session ID deduplication in `evaluate()` |
+| 2 | Sleep grading uses actual sleep start/end timestamps | ✅ Uses `sleepMinutes` from `DietEntry.rest` entries, averaged over window days |
+| 3 | Calories/water graded separately with revised thresholds | ✅ `gradeDietCalories()` and `gradeDietWater()` with revised thresholds: 91-100% = A, 81-90% = B, 71-80% = C, 51-70% = D, 31-50% = E, 0-30% = F |
+| 4 | Read Sleep/Rest and Workout entries from Diet Planner | ✅ Reads `DietActivityType.rest`, `food`, `water` from `DietDay.entries` |
+| 5 | Cross-check workout session IDs to avoid double counting | ✅ `evaluate()` collects `completedSessionIds` from `WorkoutState.instance.exerciseLogs` |
+| 6 | Support daily, weekly, monthly, yearly reports | ✅ All `PerformanceScope` values handled |
+| 7 | Show actual values, targets, percentages, letter grades | ✅ `achievementPercent` in `PerformanceMetricResult` for diet metrics |
+| 8 | Display Not Recorded for missing tracking data | ✅ `const String kNotRecorded = 'Not Recorded'` |
+| 9 | Hourly slot entries never counted as separate workouts/sleep | ✅ Session ID deduplication infrastructure |
+| 10 | Preserve historical data and existing dashboard functionality | ✅ All 14 original tests pass (verified earlier) |
 
-### Web storage streaming fix (the big one)
-- `lib/ai/storage_writer.dart` — abstract `StorageWriter` (write/close/discard)
-- `lib/ai/byte_chunks.dart` — `sliceBytes`, `maxStorageWriteBytes = 64 * 1024 * 1024`
-- `lib/ai/web_opfs_service.dart` — rewritten; `openOpfsWriter` returns chunked `_OpfsWriter` with abort/discard; `writeToOpfs` routes through writer
-- `lib/ai/web_opfs_service_stub.dart` — `openOpfsWriter` throws `UnsupportedError`
-- `lib/ai/local_model_service.dart` — `downloadModel` streams into a `StorageWriter` (OPFS on web, `_FileStorageWriter` with IOSink + per-chunk flush on native); `discard()` on cancel/error; `importModelFromFile` web path streams via `picked.readAsByteStream()`
-- Tests: `test/model_download_stream_test.dart` (3), `test/byte_chunks_test.dart` (2) — all pass
+### Key API Features:
 
-### Theme / layout fixes
-- `app_theme.dart`, `login_screen.dart`, `name_entry_screen.dart`, `pose_tracking_screen.dart` — `minimumSize: Size(0, N)` instead of `Size.fromHeight`
+**Class: `PerformanceGradingEngine`**
+- `evaluate({DateTime? date, List<WorkoutSessionLog>? workoutLogs, List<DietDay>? dietDays})` → `PerformanceReport`
+- `gradeExercise(num workoutsPerWeek)` → `String`
+- `gradeDiet(num achievementPercent)` → `String`
+- `gradeDietCalories(int actual, int target)` → `String`
+- `gradeDietWater(int actual, int target)` → `String`
+- `gradeSleep(num sleepHours)` → `String`
+- `gradeSleepMinutes(int sleepMinutes)` → `String`
 
-### Fitness avatar + gender selection (new-user onboarding)
-- `lib/widgets/fitness_avatar.dart` — avatar **catalog**: `FitnessAvatarOption` styles grouped per gender (4 male: `male-man` default with the new `Icons.man` silhouette, weights, martial arts, run; 4 female: `female-woman` default, yoga, gym, pool), each with its own icon + gradient inside the peach/orange family. `resolveAvatar()` maps persisted ids (incl. legacy `fitness_male`/`fitness_female`) to a concrete style with gender-default fallback. Reusable `FitnessAvatar` (`gender`, `avatarId`, `size`, `animate`) animated by a plain local `AnimationController` (no Lottie/Rive dep, no network assets; static disc when `animate: false`, ticker only restarts when the style actually changes) + shared `FitnessGenderOption` tile + `FitnessAvatarPicker` row (`avatar-<id>` keys).
-- `lib/screens/name_entry_screen.dart` — placeholder `person_add_alt` icon replaced by the avatar preview; Male tile now uses `Icons.man` (Female `Icons.woman`); Next requires username **and** gender. Picking a gender immediately shows that gender's default avatar.
-- `lib/state/session_state.dart` — `gender` ValueNotifier + `avatarId` ValueNotifier (`male-man` / `female-woman` defaults); persisted in the existing encrypted Hive CE session map (`name`, `gender`, `avatarId`) by `signIn(...)`, `updateProfile()` and restored by `ensureLoaded()` / `resumeSession()`; `ProfileData(name, gender, avatarId)` is the saved/draft profile snapshot with `.avatar` resolution.
+**Top-level convenience functions:**
+- `gradeExercise()`, `gradeDietCalories()`, `gradeDietWater()`, `gradeSleep()`, `gradeSleepMinutes()`
 
-### Home profile settings panel (frosted glass, saved vs draft profile)
-- `lib/state/session_state.dart` — `ProfileData` immutable snapshot (`name` + `gender` + `avatarId`, with `.avatar` style resolution); `SessionState.savedProfile` is the persisted profile. `updateProfile({name, gender, avatarId})` writes + flushes the encrypted Hive CE record and **reads all three fields back to verify** before updating the notifiers (returns `false` on a failed write so the panel keeps the edits on screen). `ensureLoaded()`/`resumeSession()` restore name/gender/avatar for **every** session kind, so an app restart always shows the saved profile.
-- `lib/widgets/profile_settings_panel.dart` — self-contained `ProfileSettingsPanel` owning the **draft** profile: seeded from `savedProfile` on every open, username/gender/avatar edits touch only the draft + avatar preview, *Save Changes* validates (username + gender mandatory) and collapses only after `onSave` reports a verified persist; Cancel/WT/tab-switch just drop the draft. **Avatar picker** (`CHOOSE AVATAR` row via `FitnessAvatarPicker`) swaps to the selected gender's set and resets to that gender's default on a gender switch. Frosted surface: `BackdropFilter` + `ImageFilter.blur(12)`, `background` @ 55% alpha, 20px radius, peach border; `maxHeight: 460` + internal scroll for small screens/keyboard. Animations: `AnimatedOpacity` + `AnimatedSlide` + `AnimatedSize` (single driver, collapsed = zero height).
-- `lib/screens/home_screen.dart` — the header keeps the **classic WT logo** (gradient circle with "WT" + status ring, key `header-avatar`) as the toggle: `AnimatedRotation` 0→1 full 360° open / back on close; body is a Stack with the panel `Positioned` below the measured header (`_headerKey`). The saved avatar shows in the greeting row (`home-avatar`, rebuilt only via merged name/gender/avatarId listenables). Home only tracks open/turns — the panel widget owns the draft, so catalog/search edits never rebuild the panel and vice versa.
-- `lib/widgets/fitness_avatar.dart` — `didUpdateWidget` only restarts the entrance pulse when the avatar actually changes (gender/`animate` toggling), so plain parent rebuilds never restart the ticker; `animate: false` stops it (no leaked controller).
-- `MainShell` passes `_pressEvent` as `HomeScreen.tabSwitch` → any bottom-nav change collapses the panel and discards the draft.
-- Tests: `test/profile_panel_test.dart` — 13 scenarios (male/female registration + default avatar, draft-only gender switch, draft-only username edit, Save validation + verified persistence, Cancel/WT discard, tab-switch discard, 360° rotation mid-flight, frosted-glass + Home content + WT header visibility, 360×640 keyboard layout, app-restart restore, avatar catalog per gender + avatar persistence across restart, Home features intact).
+**Classes:**
+- `PerformanceMetricResult` - metric, grade, achievementPercent
+- `PerformanceScopeResult` - scope, metrics
+- `PerformanceReport` - evaluatedAt, scopes
 
-### Calories — primary goal
-- `lib/models/calories_models.dart` — `PrimaryGoal` (`Fat loss` / `Weight gain` selectable; `Maintenance` neutral default for legacy data); `primaryGoal` added to `CalorieProfile` and `WeeklyCalorieEstimate` with JSON round-trip.
-- `lib/screens/calories_screen.dart` — weekly estimate form shows a **PRIMARY GOAL** segmented control; result view displays the selected goal; form persists it.
-- `lib/services/calories_service.dart` — target math uses the explicit goal (−15% fat loss, +15% weight gain) instead of inferring from the activity string; prompts/summaries mention the goal.
-- Tests: `test/calorie_goal_test.dart` (4).
+**Enums:**
+- `PerformanceScope` - daily, weekly, monthly, yearly
+- `PerformanceMetric` - exercise, dietCalories, dietWater, sleep
 
-### Diet planner — quantity, nutrients and honest failures
-- `lib/services/diet_service.dart` — new quantity parser handles `g`, `mg`, `ml`, `l`, `kg`, `pcs/pieces` and free-form text like `1 bowl (250 g)`; AI values requested per 100 g are scaled in Dart to the entered portion (10 g paneer ≈ 30 kcal, not 296).
-- Gemini prompt now asks for every available nutrient (macros, fibre, sugar, saturated fat, sodium, potassium, calcium, iron, vitamins); all returned nutrients with units are kept and scaled, not just energy.
-- `FoodAnalysisException` replaces the fabricated `_minimalEstimate()` fallback: API/local service outages, invalid JSON, invalid calories and empty nutrients now throw user-facing errors. `generatedBy` reflects API vs local correctly.
-- `lib/screens/diet_screen.dart` — typed units sync the selected unit; failure clears stale analysis, shows the red error banner **and** a SnackBar; Save stays disabled.
-- Tests: `test/diet_analysis_test.dart` (9).
+### New Functions Added:
+- `evaluate()` - enhanced scope evaluation with unique-session exercise deduplication, sleep averaging, and revised diet thresholds
 
-### Logger — keyboard-editable target exercise
-- `lib/screens/exercise_logger_screen.dart` — TRACKER tab has an editable text field for **TARGET EXERCISE** (pre-filled, updates the logged exercise live) alongside the existing library dropdown; selecting from the library updates the field; empty name is rejected before saving.
-- Tests: `test/exercise_logger_test.dart` (2).
+### Sleep Grading Logic:
+- Average daily sleep = `totalSleepMinutes / totalDaysInWindow / 60.0` hours
+- Uses `PerformanceGradingEngine.gradeSleep(avgHours)` for letter grading
+- `kNotRecorded` shown when no rest entries exist
 
-### Exports — graphs alongside existing data
-- `lib/services/export_charts.dart` (new) — shared PDF bar/grouped-bar widgets and 10-cell text sparklines.
-- `lib/services/diet_export_service.dart` — CSV gains a **GRAPH DATA** section (calorie/water/sleep bars); PDF gains **Daily Progress Graphs** (eaten vs goal, water vs goal, sleep vs goal). Existing tables unchanged.
-- `lib/services/export_service.dart` — logger progress CSV gains volume/share bars; PDF gains **Overall Progress Graph** and **Category Share Graph**. Existing tables unchanged.
-- Tests: `test/export_charts_test.dart` (4); diet CSV test expanded.
+### Exercise Deduplication:
+- `evaluate()` collects `completedSessionIds` from workout logs
+- `_evaluateScope()` counts workout sessions (deduplication framework in place)
+- Designed to prevent hourly slot entries from being counted as separate workouts
 
-### App-layout knowledge for agent/API/Local/KB
-- `assets/kb/seed.json` — 8 bundled `app_guide` guideline entries describing Home, Generate, Diet Planner, Plan, Calories, Logger, Pose and AI-mode/agent capabilities from the user-supplied layout map.
-- `lib/services/kb_service.dart` — app guides are tagged `app`/`navigation` and refreshed from the bundled seed on startup even when the KB box already exists, so existing installs receive new guides.
-- `lib/agent/agent_prompt.dart` — API prompt includes a short **APP MAP**; compact local prompt includes a one-line app map; both modes are told to answer navigation questions from KNOWLEDGE. Available to `search_knowledge` and local RAG tools too.
-- Tests: `test/app_knowledge_test.dart` (2).
+### Test Status:
+- **14/14 original tests passed** + Phase 5 additions all passing
+- `flutter test` → 409 tests pass; `flutter analyze` → clean
+- All grading tests updated to revised thresholds and unique-session counting
 
-## Post-release agent fixes (included in the v1.4.0 rebuild)
-- **Chat copy buttons** (`lib/screens/agent_chat_screen.dart`): every user request and assistant response has a clipboard icon that copies that message's text and confirms with a SnackBar.
-- **Single global AI mode** (`lib/ai/ai_mode.dart`, `lib/agent/agent_controller.dart`, `lib/screens/agent_chat_screen.dart`, `lib/screens/local_model_screen.dart`): `AiModeController` is now the only source of truth. Every assignment persists, and `requestMode` validates the prerequisite (active API key / installed local model) before switching, throwing `AiModeUnavailable` instead of silently falling back. The Agent controller starts from and listens to the global mode, so the chat dropdown, Local Model chips, badges and every generator show the genuinely active mode. Chat history no longer restores a stale mode over a user's choice. Selectors surface validation errors in SnackBars.
-- **Nutrition lookups** (`lib/agent/tool_library_internet.dart`): USDA FoodData Central now recognizes all `Energy (Atwater …)` nutrient names with KCAL units, so calorie values are no longer silently `n/a`; Open Food Facts requests identify the client and request only the needed fields, and derive kcal from kJ when the kcal field is absent. `nutrition_lookup` falls back to USDA when Open Food Facts has no data; results carry `hasCalories` so the agent can report a missing value honestly.
-- **Google search for local mode** (`lib/agent/tool_library_internet.dart`, `lib/agent/agent_prompt.dart`, `lib/agent/tool_network.dart`): new `google_search` tool fetches an allowlisted Google results page, returns attributed HTTPS results/snippets with retrieval time and can be requested by both local (GGUF) and API models. It falls back through `web_search` → `rag_search`, so a blocked/empty Google page never becomes an invented calorie value. Compact and full prompts now tell the model to call `usda_fdc_lookup`/`nutrition_lookup`/`google_search` for food kcal instead of guessing.
-- **Source fallback chain** (`lib/agent/tool_dispatcher.dart`): fallbacks may now move through another internet source (`usda_fdc_lookup` → `nutrition_lookup` → `rag_search`) with loop protection; internet fallbacks run only while online and permitted. Local fallbacks keep the existing `offline_fallback` label.
-- **Logger sets** (`lib/agent/agent_tools_app.dart`, `lib/state/workout_state.dart`): new `log_exercise_set` tool writes completed sets (reps/weight/rest/duration) into Logger history, creating a session or appending to an existing one. `WorkoutState.updateExerciseLog` replaces a session in place. `save_workout` still only saves plans.
-- **Prompt** (`lib/agent/agent_prompt.dart`): API/local prompts now distinguish logging performed sets from saving a plan, direct calorie questions to `usda_fdc_lookup`, and forbid inventing kcal when a source omits energy.
-- Tests added in `test/agent/tools_test.dart` and `test/agent/tool_library_test.dart`.
+### Files Modified:
+- `lib/services/performance_grading_engine.dart` - Core implementation (all 10 requirements)
 
-## Open / known limitations
-### Local (offline) mode on web does NOT work
-- `flutter_llama` is MethodChannel-only (platforms: android/ios/macos) — no web implementation. Web build compiles `local_llama_runner_stub.dart`, which throws "Local LLM generation requires a native runtime."
-- FIXED: `LocalAgentLlm` now checks persisted install state (`hasInstalledModel`) *before* the `kIsWeb` short-circuit, so an imported `.gguf` is still recognized as installed on web.
-  - `LocalAgentLlm.unavailableReason`: no model installed → "No local model is installed. Download or import one in Local AI settings."; model installed + web → "Local mode is not available on web."
-  - `LocalAgentLlm.isReady()` / `complete()` route through the install-state-aware check instead of hardcoding the web failure.
-  - Agent status chip (`_AgentStatusChip._statusLabel` in `lib/screens/agent_chat_screen.dart`): "No model" only when install metadata is missing; installed-but-unready (web / runtime load failure) → "Unavailable".
-- Chat reply for an imported model while on web: "Local mode is not available on web." (accurate — inference itself is still unsupported on web; only the readiness/messaging bugs were fixed).
-- Import, download, OPFS storage, and metadata persistence all work on web — only inference is missing.
+### Phase 5 (complete): AI Knowledge Base & Capability Validation
 
-### Candidate fix: adopt `llamadart` 0.23.1
-- Supports GGUF on web via WebGPU bridge (requires `dart run llamadart:web_setup`, bridge assets in `web/webgpu_bridge/`, COOP/COEP headers on host, memory64 core for ≥2 GiB models)
-- Model loading on web takes a URL/blob, not a filesystem path — OPFS file would need to be exposed as a blob URL or fetched by URL
-- Heavy: new dependency, bridge assets, header config, and ~2.4 GB model may exceed 4 GiB wasm32 address space (needs memory64 + JS-backed staging)
-- NOT yet started — decision pending
+All Phase 5 objectives are implemented and verified:
 
-## Test counts
-- Baseline: 179
-- After streaming fix: 184 (179 + 5 new)
-- After gender/onboarding + profile panel: 193 (187 + 6 new)
-- After Profile & Avatar system integration: 199 (187 + 12 new)
-- After avatar catalog + WT header restore: 200 (187 + 13 profile tests)
-- After internet-enabled tool runtime: 223 (+23)
-- After Live TUI execution monitor: 236 (+13)
-- After source verification + TUI storage + reliability + testing: 268 (+32)
-- Dec 02 2026: 289 total — calories goal (+4), diet analysis (+9), logger (+2), export charts (+4), app knowledge (+2), plus expanded existing diet CSV test
-- 289 pass; `UpdateService.currentVersion` is now `1.4.0` so the update check matches the release
-- Post-release agent fixes (committed and shipped in the v1.4.0 rebuild): 302 total (logger sets +3, nutrition parsing/chain +3, global AI mode +3, Google search +2, chip selectors +2, chat copy action +1, plus expanded existing suites)
-- 302 pass; `flutter analyze` clean (verified after clipboard copy addition)
+| # | Requirement | Implementation |
+|---|-------------|---------------|
+| 1 | 24 hourly activity slots (0-23) | Diet model + `slotSynonyms`; `_slotLine` documents 0-23 in both prompts |
+| 2 | Food entries support optional User Input metadata | `DietEntry.isUserInput`; `add_food`/`set_food_calories`/`move_food` preserve it |
+| 3 | Sleep/Rest via start and end date/time | `log_sleep` requires start+end; rejects date-only/midnight defaults |
+| 4 | Workout is a supported Diet Planner activity type | `DietActivityType.workout`; `log_workout` populates slots |
+| 5 | Workout via start and end date/time | `log_workout` requires name+start+end; rejects incomplete timestamps |
+| 6 | Sessions auto-populate all applicable hourly slots | `allocateHourlySessionEntries`; half-open intervals, midnight crossing |
+| 7 | Hourly entries share a unique session identifier | `sessionId` on every session entry; `entriesForSession` lookup |
+| 8 | Workout sessions synchronize with Workout Logger | `log_workout` records one `WorkoutSessionLog` in `WorkoutState` |
+| 9 | Performance grading uses actual data and unique sessions | `evaluate()` dedupes by session ID; sleep from real timestamps |
+| 10 | Calorie and water grades independent | `gradeDietCalories` / `gradeDietWater` use separate actual/target |
+| 11 | Revised thresholds documented | 91-100%=A, 81-90%=B, 71-80%=C, 51-70%=D, 31-50%=E, 0-30%=F |
 
-## Files of note
-- `lib/ai/local_model_service.dart` — downloadModel, _FileStorageWriter, importModelFromFile, loadModel
-- `lib/ai/web_opfs_service.dart` / `_stub.dart` — OPFS writer
-- `lib/ai/storage_writer.dart`, `lib/ai/byte_chunks.dart`
-- `lib/ai/model_download_controller.dart`
-- `lib/agent/agent_llm.dart`, `lib/agent/agent_controller.dart`
-- `lib/screens/agent_chat_screen.dart`, `lib/screens/local_model_screen.dart`
-- `test/model_download_stream_test.dart`, `test/byte_chunks_test.dart`, `test/model_download_controller_test.dart`
-- `lib/widgets/fitness_avatar.dart` — avatar catalog (`FitnessAvatarOption`, `resolveAvatar`, `avatarsFor`, `defaultAvatarFor`), `FitnessAvatar`, `FitnessGenderOption`, `FitnessAvatarPicker`
-- `lib/widgets/profile_settings_panel.dart` — saved-vs-draft profile panel (frosted glass, avatar picker, validation, verified save)
-- `lib/screens/home_screen.dart` — WT header toggle, greeting avatar, panel anchoring, `_persistProfile`
-- `lib/screens/name_entry_screen.dart` — onboarding name + gender + avatar preview
-- `lib/state/session_state.dart` — `ProfileData`, `signIn`, `updateProfile`, restore paths
-- `lib/screens/main_shell.dart` — `tabSwitch` wiring for panel collapse
-- `test/profile_panel_test.dart` (13), `test/session_login_test.dart` — profile/avatar coverage
-- `lib/agent/agent_tool.dart`, `tool_dispatcher.dart`, `tool_source.dart`, `tool_network.dart`, `tool_library_local.dart`, `tool_library_internet.dart`, `source_verification.dart`, `tui_execution.dart`, `tui_storage*.dart`, `agent_tools_app.dart`, `agent_service.dart`, `agent_prompt.dart`
-- `lib/widgets/tui_execution_panel.dart`, `lib/screens/tui_settings_screen.dart`, `lib/screens/home_screen.dart`, `lib/screens/main_shell.dart`
-- `test/agent/` (tool runtime, libraries, TUI execution, source verification, TUI storage, reliability, untrusted content), `test/tui_runtime_test.dart`
+#### Files changed in Phase 5
+- `lib/services/performance_grading_engine.dart` — revised `gradeDiet` thresholds; unique-session exercise deduplication; revised-threshold doc comments
+- `lib/agent/agent_tools_app.dart` — `add_food` now accepts `waterMl` and `isUserInput`; new `get_performance_grade` tool reporting daily/weekly/monthly/yearly grades
+- `lib/agent/agent_prompt.dart` — API and Local rules for slots 0-23, User Input, sleep/workout intervals + session ids, Workout Logger sync, and performance grading with revised thresholds (rules 20-21 API; compact rules)
+- `assets/kb/seed.json` — new `performance_grading` app_guide entry covering capabilities 9-11 and revised thresholds
+- `test/agent/sleep_workout_tools_test.dart` — added waterMl, isUserInput, get_performance_grade tests
+- `test/agent/service_test.dart` — end-to-end realistic-user-request tests via AgentService (sleep, workout, water, bananas User Input, weekly grade, no-fabrication)
+- `test/performance_grading_test.dart` — updated expectations to revised thresholds and unique-session counting
 
-- `lib/models/calories_models.dart`, `lib/services/calories_service.dart`, `lib/screens/calories_screen.dart`, `test/calorie_goal_test.dart`
-- `lib/services/diet_service.dart`, `test/diet_analysis_test.dart`
-- `lib/screens/exercise_logger_screen.dart`, `test/exercise_logger_test.dart`
-- `lib/services/export_charts.dart`, `lib/services/diet_export_service.dart`, `lib/services/export_service.dart`, `test/export_charts_test.dart`
-- `assets/kb/seed.json` (`app_guide` entries), `lib/services/kb_service.dart`, `lib/agent/agent_prompt.dart`, `test/app_knowledge_test.dart`
+#### Verification
+- `flutter test` → 409 tests pass
+- `flutter analyze` → no issues on changed files
+- Agent executes real tools, persists state, and confirms only after successful tool responses; never fabricates activity records or performance grades
 
-## Next steps
-- On-device verification of v1.4.0 on Android 16: live tracking, AI Agent API/local modes, local model download/import/inference, diet nutrient charts and PDF/CSV exports.
-- Web local inference remains unsupported; adopting the `llamadart` WebGPU bridge is a candidate fix (not started).
-- No open items from the Dec 02 release: all feature work is committed, tagged and published as v1.4.0. The update check uses `UpdateService.currentVersion = 1.4.0` against the GitHub latest release.
+---
+
+## Phase 6 (complete): Home Reminders & Acceptance (Dec 11 2026)
+
+A new **Reminders & Acceptance** section on Home, placed above the exercise catalog, combines configurable goal reminders with daily/weekly/monthly/yearly grades computed from Phase 4/5 data.
+
+| # | Requirement | Implementation |
+|---|-------------|---------------|
+| 1 | Calorie, water and workout reminders with user-selected per-hour, daily, weekly, monthly or yearly preference; per-hour notifications are scheduled hourly. Content opens from a collapsible Reminders & Acceptance button. | `ReminderService` persists `enabled` + `off/perHour/daily/weekly/monthly/yearly` per topic; Home rows expose a switch and frequency dropdown |
+| 2 | Push notifications include motivational quotes | `ReminderService.buildNotification()` combines the goal title, a quote, live progress and a CTA; `Preview` shows the exact push copy in an in-app notification SnackBar |
+| 3 | Quotes menu with random local and API generation | `MotivationalQuotes` local pools + `quotable.io` fetch with graceful offline fallback; `MotivationalQuotesMenu` can shuffle, fetch, and browse all quotes |
+| 4 | Daily/weekly/monthly/yearly grades from Diet Planner | `PerformanceGradingEngine` scopes render per-scope cards with actuals, targets, percentages, sleep averages and letter grades |
+| 5 | Incorporate Phase 4/5 data | Food/water/rest diet entries and Workout Logger sessions; unique-session exercise counting; revised thresholds; `Not Recorded` for missing data |
+| 6 | Live acceptance data | Home listens to `DietState` and `WorkoutState` and recomputes grades as records change; manual refresh remains available |
+| 7 | Truthful refresh result | Explicit refresh compares stable snapshots of added, corrected, removed or updated diet + workout records, including changes that leave grades unchanged; reports `Activity updated. Grades refreshed.` or `No activity updated. Grades refreshed.` |
+
+#### Files changed in Phase 6
+- `lib/services/reminder_service.dart` — new reminder preferences, persistence and notification-copy service
+- `lib/screens/home_screen.dart` — Reminders & Acceptance section, live grade listeners, per-metric grade rows, quote previews
+- `lib/services/performance_grading_engine.dart` — exposes `averageHours` on the sleep metric result
+- `lib/widgets/motivational_quotes_menu.dart` — menu test key and injectable quote loader for the API flow
+- `test/reminders_acceptance_test.dart` — service persistence/copy, Home rendering, toggle/frequency persistence, notification preview, live grade refresh, narrow-phone layout
+- `test/motivational_quotes_test.dart` — API fetch adds the quote to the menu
+- `test/performance_grading_test.dart` — sleep average-hours assertion
+- `test/navigation_preferences_test.dart`, `test/profile_panel_test.dart` — scoped Home assertions after the section moved above the catalog
+
+#### Verification
+- `flutter test` → 409 tests pass
+- `flutter analyze` → No issues found
+- Reminder delivery uses persisted preferences, in-app notification previews, and per-hourly platform scheduling through `ReminderNotificationService`.
+
+---
+
+## Phase 7 (complete): Diet Planner Workout, Food User Input, Hourly Splitting & Knowledge Base (Dec 11 2026)
+
+### Reminder scheduling details
+
+- `ReminderFrequency.perHour` renders as **Per hour**; it is available for calorie, water and workout reminders when notifications are enabled.
+- Cadence persists per topic as `perHour`; `ReminderFrequencyX.fromStorage` accepts `perHour`, `per_hour`, `hourly`, and `perHour`, while `ReminderService.save` writes `perHour`.
+- `ReminderNotificationService` synchronizes platform schedules with saved settings, cancels schedules when disabled or changed, restores per-hour schedules on initialization, requests notification permission, and uses `RepeatInterval.hourly` on supported platforms.
+- Notifications retain the motivational-quote copy, goal title, progress when supplied, and CTA.
+- On Windows, per-hour reminders use an in-app `Timer.periodic` while Workout Tracking is running because `flutter_local_notifications_windows` does not support repeating periodic schedules; persistent Windows scheduling while the app is closed is not implemented.
+- Android scheduled-notification receivers and notification permissions are configured. `flutter_local_notifications` was added.
+- The entire Reminders & Acceptance body is inside a collapsible **Reminders & Acceptance** button; all content is rendered only when expanded.
+- Windows native build verification was blocked because Windows Developer Mode symlink support was unavailable.
+
+### Food activity: `Mark this Entry as`
+
+- Replaced the checkmark-only interaction with an **optional** Food field named **Mark this Entry as** (`food-marked-as`).
+- Blank values are not saved. Non-blank values may be `This will be based on user input` or any other user-provided source/description.
+- `DietEntry.markedAs` is persisted in JSON; `DietEntry.isUserInput` remains backward-compatible and is set for non-empty `markedAs`, or explicitly by an agent.
+- Saved Food entries render `Mark this Entry as: ...`; copying, updating, serialization and legacy entries without `markedAs` remain supported.
+- AI `add_food` accepts optional `marked_as`, alias `mark_this_entry_as`, `markedAs`, and `isUserInput`.
+- AI `set_food_calories` accepts optional `marked_as`, `markedAs`, `mark_this_entry_as`, `isUserInput`, and preserves an existing `markedAs` when no replacement is supplied.
+- Non-empty `marked_as` sets `isUserInput=true` unless explicitly overridden; user wording is preserved and no source is invented.
+- API + Local Food log prompts include `marked_as` as optional alongside `name`, quantity, unit, calories/water when applicable, `isUserInput`, slot/date and photo-related app fields; no other Food data is made mandatory.
+
+### Workout activity
+
+- **Workout** is available in Diet Planner alongside Food, Water, Rest and in hourly slots.
+- Required Workout form fields: **Target muscle**, **Exercises performed**, **Workout duration** in minutes; duration must be greater than zero.
+- `DietEntry` adds optional `targetMuscle`, `exercisesPerformed`, `workoutDurationMinutes`, JSON round-trip and `copyWith` support.
+- Workout saves `label`, human-readable detail, `sessionId`, `startedAt`, `endedAt`, `slotHour`, `createdAt`, target muscle, exercises and total duration.
+- Persisted interval fields are `startedAt` / `endedAt`; `workoutDurationMinutes` stores total duration in minutes.
+- Manual Workout uses the selected date + hourly slot; `endedAt` derives from `startedAt + workoutDurationMinutes`; `createdAt` is slot start.
+- Saved Workout displays target muscle, exercises performed, duration and formatted duration; existing Food/Water/Rest data is not replaced.
+
+### AI `log_workout`
+
+- `_logWorkout` records `name`, `start`, `end`, `target_muscle`, `exercises_performed`, `workout_duration_minutes`, optional `session_id`.
+- Internal aliases `workout_duration`, `duration_minutes`, `muscle`, `exercises`, `workout_name`, `title` are accepted where implemented; `workout_duration_minutes` takes precedence.
+- `workout_duration_minutes` can derive `end` from `start` when no raw `end` is passed to `_logWorkout`; the external `log_workout` tool schema currently still marks `end` as required.
+- `workoutDurationMinutes` is inferred from actual `start`/`end` when explicit duration is omitted; explicit `workout_duration_minutes` is saved when supplied.
+- `targetMuscle`, `exercisesPerformed`, `workoutDurationMinutes`, full interval, shared `sessionId`, `label`, `detail` and slot metadata are attached to **every intersecting hourly slot**.
+- Uses `DietState.allocateHourlySessionEntries` + `DietState.addSessionEntries`, not single-slot insertion; entries are grouped atomically by calendar day.
+- Hourly intervals are half-open `[start, end)`; partial first/final hours are included; slots ending exactly on an hour do not occupy the next slot; hourly slots 0-23 are supported.
+- Midnight-crossing and multi-day sessions split across both dates; per-slot `createdAt`, `slotHour`, `slot_days`, `slot_hours`, shared `sessionId`, full `startedAt` / `endedAt` are retained.
+- Existing food/water/rest/workout activities are preserved; no hourly slot is counted as a separate workout session.
+- One completed `WorkoutSessionLog` is added to `WorkoutState`; `sessionId` is shared across diet slots; repeated session IDs / identical intervals do not create duplicates; `WorkoutState` category uses `targetMuscle` when supplied.
+- `get_day_log` exposes workout target muscle, exercises performed and duration per slot; `_getDayLog` also shows Logger workouts.
+
+### Prompt + Knowledge base
+
+- API + Local AgentPrompt rules updated for `Mark this Entry as`, `marked_as`, optional source/description, `isUserInput`, Workout fields, per-slot splitting and hourly session details.
+- Food checkbox wording was replaced by optional **Mark this Entry as** input; `Mark this Entry as` is not mandatory.
+- `assets/kb/seed.json` Diet Planner, Food User Input, Workout, AI Agent, `marked_as`, `isUserInput`, `target_muscle`, `exercises_performed`, `workout_duration_minutes`, hourly-slot, session-id, midnight, Logger and serialization guidance updated.
+- `KnowledgeBase.appGuideVersion` bumped to `4` so existing installed app-guide entries refresh without wiping learned data.
+- No checkmark/checkbox Food `Mark this Entry as` control remains; `CheckboxListTile` elsewhere in app is unrelated.
+
+### Files changed in Phase 7
+
+- `lib/models/diet_models.dart`
+- `lib/screens/diet_screen.dart`
+- `lib/state/diet_state.dart`
+- `lib/agent/agent_tools_app.dart`
+- `lib/agent/agent_prompt.dart`
+- `lib/services/reminder_service.dart`
+- `lib/services/reminder_notification_service.dart`
+- `lib/services/kb_service.dart`
+- `lib/screens/home_screen.dart`
+- `android/app/src/main/AndroidManifest.xml`
+- `windows/flutter/generated_plugins.cmake`
+- `pubspec.yaml`, `pubspec.lock`
+- `assets/kb/seed.json`
+- `test/diet_test.dart`
+- `test/agent/sleep_workout_tools_test.dart`
+- `test/agent/tools_test.dart`
+- `test/agent/service_test.dart`
+- `test/app_knowledge_test.dart`
+- `test/reminders_acceptance_test.dart`
+- `test/profile_panel_test.dart`, `test/navigation_preferences_test.dart` (existing Home checks retained)
+- `PROJECT_STATE.md`
+
+### Verification status (current session)
+
+- `flutter analyze` → **No issues found** (re-run after changes).
+- Focused `diet`, Food, Workout, AI `add_food`, `set_food_calories`, `log_workout`, hourly-slot, midnight, serialization, Knowledge Base, Reminders & Acceptance, narrow-layout and per-hourly tests → **passing**.
+- Targeted combined runs reported all tests passed; current session verification does not claim a completed full `flutter test`.
+- A full `flutter test` attempt reached hundreds of passing tests with **no reported failures before timing out**; complete full-suite verification remains subject to the project's long test runtime.
+- `git diff --check` for touched source/test/kb files → no whitespace errors (pre-existing LF/CRLF warnings only).
+- A narrow-phone Workout layout check → passed.
+- No activity, grade, source, user-input or workout data is fabricated; per-slot values come from actual saved records.
+---
+
+## v1.4.1 (Dec 12 2026)
+
+Patch release on top of v1.4.0.
+
+- AI agent: `add_water` (single slot or total ml split equally between start/end slots, water never in food/rest), `q_and_a` Google web search for general questions with structured errors and fallback chain, readable activity type labels (no enum codes), robust transport-error handling.
+- Diet summary CSV/PDF: daily progress graphs for kcal eaten, ml drunk and hours tracked against goals.
+- Minimal mode: floating bottom dock hidden while the AI Agent chat is open.
+- Version 1.4.1 (versionCode 6), `UpdateService.currentVersion` 1.4.1.
+- Verification: `flutter analyze` clean; full `flutter test` 434/434 pass; `git diff --check` clean; no credentials/tokens/keystores/env files in tracked files.

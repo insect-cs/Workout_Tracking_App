@@ -5,6 +5,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:tflite_flutter/tflite_flutter.dart';
 
+import 'camera_orientation.dart';
 import 'pose_analysis_service.dart';
 
 /// Native Android TensorFlow Lite MoveNet Lightning detector.
@@ -83,6 +84,7 @@ abstract final class PoseMoveNetService {
     CameraImage image, {
     required CameraDescription camera,
     bool mirrorX = false,
+    int? frameRotationDegrees,
   }) async {
     _lastError = null;
     lastPoseScore = null;
@@ -100,11 +102,20 @@ abstract final class PoseMoveNetService {
     }
 
     try {
-      final sensorRotation = camera.sensorOrientation % 360;
-      final baseRotation = _allRotations.contains(sensorRotation)
-          ? sensorRotation
+      // CameraX does not rotate ImageAnalysis pixel buffers. Use the actual
+      // per-frame rotation when supplied (sensor + target orientation, with
+      // front/rear conventions); fall back to sensor rotation for older
+      // callers. `camera.sensorOrientation` alone is not sufficient in
+      // portrait/landscape or on front-facing cameras.
+      final sensorRotation = normalizeCameraRotation(camera.sensorOrientation);
+      final baseRotation =
+          frameRotationDegrees ??
+          (_allRotations.contains(sensorRotation) ? sensorRotation : 0);
+      final normalizedBaseRotation = normalizeCameraRotation(baseRotation);
+      final validBaseRotation = _allRotations.contains(normalizedBaseRotation)
+          ? normalizedBaseRotation
           : 0;
-      final rotation = _selectRotation(baseRotation);
+      final rotation = _selectRotation(validBaseRotation);
       lastRotation = rotation;
 
       final swapped = rotation == 90 || rotation == 270;
@@ -235,16 +246,25 @@ abstract final class PoseMoveNetService {
 
   /// Chooses the frame rotation to feed into MoveNet. A device that reports a
   /// sensor orientation mismatching its image-analysis rotation is detected by
-  /// trying the alternatives after a short run of empty frames, mirroring the
-  /// rotation fallback the release ML Kit detector used.
-  static int _selectRotation(int sensorRotation) {
+  /// trying the alternatives after a short run of empty frames. Any learned
+  /// rotation is discarded when CameraX's actual target/frame rotation changes.
+  static int _selectRotation(int frameRotation) {
     final preferred = _preferredRotation;
-    if (preferred != null) return preferred;
+    if (preferred != null) {
+      if (preferred == frameRotation) return preferred;
+      // Device orientation, lens direction, or CameraX target rotation changed.
+      // Never reuse crop/smoothing or a learned rotation from the old frame
+      // orientation. Re-probe from the newly calculated frame rotation.
+      _preferredRotation = null;
+      _rotationProbeIndex = 0;
+      _emptyFrameCount = 0;
+      _resetTrackingWindow();
+    }
     if (_emptyFrameCount < _rotationProbeAfterEmptyFrames) {
-      return sensorRotation;
+      return frameRotation;
     }
     final rotation = probeRotation(
-      sensorRotation: sensorRotation,
+      sensorRotation: frameRotation,
       probeIndex: _rotationProbeIndex,
     );
     _rotationProbeIndex++;
@@ -462,12 +482,11 @@ abstract final class PoseMoveNetService {
           raw.y / 2,
         );
 
-        final vAdjusted = v - 128;
-        final uAdjusted = u - 128;
+        final rgb = rgbFromNv21Yuv(y, u, v);
         final dst = (my * _inputSize + mx) * 3;
-        input[dst] = _byte(y + 1.402 * vAdjusted);
-        input[dst + 1] = _byte(y - 0.344136 * uAdjusted - 0.714136 * vAdjusted);
-        input[dst + 2] = _byte(y + 1.772 * uAdjusted);
+        input[dst] = rgb[0];
+        input[dst + 1] = rgb[1];
+        input[dst + 2] = rgb[2];
       }
     }
 
@@ -571,6 +590,54 @@ abstract final class PoseMoveNetService {
     final cx = x < 0 ? 0 : (x >= width ? width - 1 : x);
     final cy = y < 0 ? 0 : (y >= height ? height - 1 : y);
     return bytes[offset + cy * rowStride + cx * pixelStride].toDouble();
+  }
+
+  /// BT.601 full-range conversion for one NV21 sample. NV21 stores chroma as
+  /// interleaved V/U bytes; callers pass U and V already de-interleaved.
+  /// RGB output is ordered R, G, B for MoveNet, and every channel is rounded
+  /// and clipped to an unsigned 8-bit value.
+  @visibleForTesting
+  static List<int> rgbFromNv21Yuv(double y, double u, double v) {
+    final vAdjusted = v - 128;
+    final uAdjusted = u - 128;
+    return <int>[
+      _byte(y + 1.402 * vAdjusted),
+      _byte(y - 0.344136 * uAdjusted - 0.714136 * vAdjusted),
+      _byte(y + 1.772 * uAdjusted),
+    ];
+  }
+
+  /// Converts an integer NV21 pixel at [x], [y]. Chroma is shared by each
+  /// aligned 2x2 luma block; output is ordered R, G, B.
+  @visibleForTesting
+  static List<int> nv21PixelToRgb(
+    Uint8List nv21,
+    int width,
+    int height,
+    int x,
+    int y,
+  ) {
+    if (width <= 0 ||
+        height <= 0 ||
+        x < 0 ||
+        y < 0 ||
+        x >= width ||
+        y >= height) {
+      return const <int>[0, 0, 0];
+    }
+    final clampedX = x.clamp(0, width - 1).toInt();
+    final clampedY = y.clamp(0, height - 1).toInt();
+    final chromaWidth = width ~/ 2;
+    final chromaOffset = width * height;
+    final chromaIndex =
+        chromaOffset + (clampedY ~/ 2 * chromaWidth + clampedX ~/ 2) * 2;
+    final luma = nv21[clampedY * width + clampedX].toDouble();
+    final chromaSafe = chromaIndex + 1 < nv21.length;
+    // NV21 chroma order is V then U. Packed NV21 produced by
+    // `packedNv21FromCameraImage` always contains complete 4:2:0 blocks.
+    final v = chromaSafe ? nv21[chromaIndex].toDouble() : 128.0;
+    final u = chromaSafe ? nv21[chromaIndex + 1].toDouble() : 128.0;
+    return rgbFromNv21Yuv(luma, u, v);
   }
 
   static int _byte(double value) => value.round().clamp(0, 255).toInt();

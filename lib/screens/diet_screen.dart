@@ -63,6 +63,17 @@ class _DietScreenState extends State<DietScreen> {
   bool _isAnalysing = false;
   String? _error;
 
+  // Optional source/description for a completed Food entry.
+  final TextEditingController _markedAsController = TextEditingController();
+
+  // Completed Workout fields for one activity-slot session.
+  final TextEditingController _workoutTargetMuscleController =
+      TextEditingController();
+  final TextEditingController _workoutExercisesController =
+      TextEditingController();
+  final TextEditingController _workoutDurationController =
+      TextEditingController();
+
   static const List<String> _foodTypes = ['Veg', 'Non veg'];
   static const List<String> _weekdays = [
     'Mon',
@@ -103,6 +114,10 @@ class _DietScreenState extends State<DietScreen> {
     _waterController.dispose();
     _sleepHoursController.dispose();
     _sleepMinutesController.dispose();
+    _markedAsController.dispose();
+    _workoutTargetMuscleController.dispose();
+    _workoutExercisesController.dispose();
+    _workoutDurationController.dispose();
     _calorieGoalController.dispose();
     _waterGoalController.dispose();
     _restGoalController.dispose();
@@ -133,6 +148,21 @@ class _DietScreenState extends State<DietScreen> {
     final mins = minutes % 60;
     if (hours == 0) return '${mins}m';
     return mins == 0 ? '${hours}h' : '${hours}h ${mins}m';
+  }
+
+  /// Workout entries show their real session duration when known.
+  String _entryValueText(DietEntry entry) {
+    final explicitDuration = entry.workoutDurationMinutes;
+    if (explicitDuration != null && explicitDuration > 0) {
+      return _formatSleep(explicitDuration);
+    }
+    final start = entry.startedAt;
+    final end = entry.endedAt;
+    if (start == null || end == null || !end.isAfter(start)) {
+      return entry.label;
+    }
+    final minutes = end.difference(start).inMinutes;
+    return _formatSleep(minutes);
   }
 
   /// Keeps free-form quantities working (e.g. "1 bowl") while attaching the
@@ -195,6 +225,10 @@ class _DietScreenState extends State<DietScreen> {
     _waterController.clear();
     _sleepHoursController.clear();
     _sleepMinutesController.clear();
+    _markedAsController.clear();
+    _workoutTargetMuscleController.clear();
+    _workoutExercisesController.clear();
+    _workoutDurationController.clear();
     _foodType = _foodTypes.first;
     _quantityUnit = kFoodQuantityUnits.first;
     _photo = null;
@@ -251,11 +285,14 @@ class _DietScreenState extends State<DietScreen> {
         _weekCalorieGoalController.text = '$kDefaultWeeklyCalorieGoal';
         _weekWaterGoalController.text = '$kDefaultWeeklyWaterGoalMl';
         _weekRestGoalController.text = '$kDefaultWeeklyRestGoalMinutes';
+        _updateWeekGoals();
       } else {
         _calorieGoalController.text = '$kDefaultDailyCalorieGoal';
         _waterGoalController.text = '$kDefaultDailyWaterGoalMl';
         _restGoalController.text = '$kDefaultDailyRestGoalMinutes';
+        _updateGoals();
       }
+      _syncGoalControllers();
     });
   }
 
@@ -334,6 +371,7 @@ class _DietScreenState extends State<DietScreen> {
     final hour = _selectedHour;
     if (hour == null) return;
 
+    final markedAs = _markedAsController.text.trim();
     final DietEntry entry;
     final FoodAnalysis? savedFoodAnalysis =
         _activityType == DietActivityType.food ? _analysis : null;
@@ -360,6 +398,8 @@ class _DietScreenState extends State<DietScreen> {
         photoName: _photo?.name,
         analysis: analysis,
         createdAt: DateTime.now(),
+        isUserInput: markedAs.isNotEmpty,
+        markedAs: markedAs.isEmpty ? null : markedAs,
       );
     } else if (_activityType == DietActivityType.water) {
       final ml = int.tryParse(_waterController.text.trim()) ?? 0;
@@ -376,7 +416,7 @@ class _DietScreenState extends State<DietScreen> {
         waterMl: ml,
         createdAt: DateTime.now(),
       );
-    } else {
+    } else if (_activityType == DietActivityType.rest) {
       final hours = int.tryParse(_sleepHoursController.text.trim()) ?? 0;
       final minutes = int.tryParse(_sleepMinutesController.text.trim()) ?? 0;
       final totalMinutes = hours * 60 + minutes;
@@ -392,6 +432,51 @@ class _DietScreenState extends State<DietScreen> {
         detail: _formatSleep(totalMinutes),
         sleepMinutes: totalMinutes,
         createdAt: DateTime.now(),
+      );
+    } else {
+      final targetMuscle = _workoutTargetMuscleController.text.trim();
+      final exercisesPerformed = _workoutExercisesController.text.trim();
+      final workoutDurationMinutes = int.tryParse(
+        _workoutDurationController.text.trim(),
+      );
+      if (targetMuscle.isEmpty) {
+        setState(() => _error = 'Enter the target muscle.');
+        return;
+      }
+      if (exercisesPerformed.isEmpty) {
+        setState(() => _error = 'Enter the exercises performed.');
+        return;
+      }
+      if (workoutDurationMinutes == null || workoutDurationMinutes <= 0) {
+        setState(
+          () => _error = 'Enter a workout duration greater than zero minutes.',
+        );
+        return;
+      }
+
+      final startedAt = DateTime(
+        _selectedDate.year,
+        _selectedDate.month,
+        _selectedDate.day,
+        hour,
+      );
+      final id = 'd-${DateTime.now().microsecondsSinceEpoch}';
+      entry = DietEntry(
+        id: id,
+        slotHour: hour,
+        type: DietActivityType.workout,
+        label: 'Workout',
+        detail:
+            'Target muscle: $targetMuscle\n'
+            'Exercises performed: $exercisesPerformed\n'
+            'Workout duration: $workoutDurationMinutes min',
+        sessionId: id,
+        startedAt: startedAt,
+        endedAt: startedAt.add(Duration(minutes: workoutDurationMinutes)),
+        createdAt: startedAt,
+        targetMuscle: targetMuscle,
+        exercisesPerformed: exercisesPerformed,
+        workoutDurationMinutes: workoutDurationMinutes,
       );
     }
 
@@ -705,17 +790,22 @@ class _DietScreenState extends State<DietScreen> {
   }
 
   Widget _slotTile(int hour, int entryCount) {
+    final scheme = Theme.of(context).colorScheme;
     final isSelected = _selectedHour == hour;
-    // A slot turns green as soon as it has an activity and goes back to red
-    // when its last activity is removed.
+    // A slot turns to the scheme's tertiary color as soon as it has an
+    // activity and back to its error accent when its last activity is removed.
     final isFilled = entryCount > 0;
     final label = '${hour.toString().padLeft(2, '0')}:00';
     final background = isSelected
-        ? AppColors.primaryOrange
+        ? scheme.primary
         : isFilled
-        ? AppColors.emerald
-        : AppColors.rose;
-    final foreground = isSelected ? AppColors.onPrimary : Colors.white;
+        ? scheme.tertiary
+        : scheme.error;
+    final foreground = isSelected
+        ? scheme.onPrimary
+        : isFilled
+        ? scheme.onTertiary
+        : scheme.onError;
     return Semantics(
       selected: isSelected,
       label: isFilled ? 'Filled slot $label' : 'Empty slot $label',
@@ -736,15 +826,13 @@ class _DietScreenState extends State<DietScreen> {
                 color: background,
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: isSelected ? AppColors.onPrimary : Colors.transparent,
+                  color: isSelected ? scheme.onPrimary : Colors.transparent,
                   width: isSelected ? 2 : 1,
                 ),
                 boxShadow: isSelected
                     ? [
                         BoxShadow(
-                          color: AppColors.primaryOrange.withValues(
-                            alpha: 0.45,
-                          ),
+                          color: scheme.primary.withValues(alpha: 0.45),
                           blurRadius: 10,
                           spreadRadius: 1,
                         ),
@@ -829,6 +917,7 @@ class _DietScreenState extends State<DietScreen> {
             child: OutlinedButton.icon(
               onPressed: () {
                 final saved = _updateGoals();
+                if (saved) setState(_syncGoalControllers);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(
@@ -846,6 +935,11 @@ class _DietScreenState extends State<DietScreen> {
                 style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.bold),
               ),
             ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Your weekly goals are updated to 7 times these daily targets.',
+            style: GoogleFonts.inter(fontSize: 11, color: AppColors.textSlate),
           ),
           const SizedBox(height: 14),
           _goalProgress(
@@ -879,8 +973,8 @@ class _DietScreenState extends State<DietScreen> {
     );
   }
 
-  /// Weekly targets are independent of the daily targets, but everything
-  /// logged each day is deducted from these totals as well.
+  /// Weekly targets stay in sync with the daily targets (one seventh each),
+  /// and everything logged each day is deducted from these totals as well.
   Widget _buildWeeklyGoalsCard() {
     final week = _store.weekGoals(_selectedDate);
     final consumed = _store.weekConsumed(_selectedDate);
@@ -933,6 +1027,7 @@ class _DietScreenState extends State<DietScreen> {
             child: OutlinedButton.icon(
               onPressed: () {
                 final saved = _updateWeekGoals();
+                if (saved) setState(_syncGoalControllers);
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text(
@@ -950,6 +1045,11 @@ class _DietScreenState extends State<DietScreen> {
                 style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.bold),
               ),
             ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'These targets are split evenly across all 7 days.',
+            style: GoogleFonts.inter(fontSize: 11, color: AppColors.textSlate),
           ),
           const SizedBox(height: 14),
           _goalProgress(
@@ -992,9 +1092,12 @@ class _DietScreenState extends State<DietScreen> {
           const SizedBox(height: 8),
           Row(
             children: [
-              _buildLegendDot(AppColors.emerald, '50%+ goal met'),
+              _buildLegendDot(
+                Theme.of(context).colorScheme.tertiary,
+                '50%+ goal met',
+              ),
               const SizedBox(width: 12),
-              _buildLegendDot(AppColors.rose, 'Below 50%'),
+              _buildLegendDot(Theme.of(context).colorScheme.error, 'Below 50%'),
             ],
           ),
         ],
@@ -1030,8 +1133,11 @@ class _DietScreenState extends State<DietScreen> {
   }
 
   Widget _buildDayTile(DateTime date) {
+    final scheme = Theme.of(context).colorScheme;
     final day = _store.day(date);
     final met = day.isGoalHalfMet;
+    final background = met ? scheme.tertiary : scheme.error;
+    final foreground = met ? scheme.onTertiary : scheme.onError;
     final isSelected =
         DietState.keyFor(date) == DietState.keyFor(_selectedDate);
     final now = DateTime.now();
@@ -1050,10 +1156,10 @@ class _DietScreenState extends State<DietScreen> {
         margin: const EdgeInsets.symmetric(horizontal: 2),
         padding: const EdgeInsets.symmetric(vertical: 8),
         decoration: BoxDecoration(
-          color: met ? AppColors.emerald : AppColors.rose,
+          color: background,
           borderRadius: BorderRadius.circular(10),
           border: isSelected
-              ? Border.all(color: AppColors.primaryOrange, width: 2)
+              ? Border.all(color: scheme.primary, width: 2)
               : null,
         ),
         child: Column(
@@ -1063,7 +1169,7 @@ class _DietScreenState extends State<DietScreen> {
               style: GoogleFonts.spaceGrotesk(
                 fontSize: 9,
                 fontWeight: FontWeight.bold,
-                color: Colors.white,
+                color: foreground,
               ),
             ),
             const SizedBox(height: 3),
@@ -1072,7 +1178,7 @@ class _DietScreenState extends State<DietScreen> {
               style: GoogleFonts.spaceGrotesk(
                 fontSize: 12,
                 fontWeight: FontWeight.bold,
-                color: Colors.white,
+                color: foreground,
               ),
             ),
             if (isToday)
@@ -1080,8 +1186,8 @@ class _DietScreenState extends State<DietScreen> {
                 margin: const EdgeInsets.only(top: 3),
                 width: 4,
                 height: 4,
-                decoration: const BoxDecoration(
-                  color: Colors.white,
+                decoration: BoxDecoration(
+                  color: foreground,
                   shape: BoxShape.circle,
                 ),
               ),
@@ -1387,6 +1493,12 @@ class _DietScreenState extends State<DietScreen> {
                       AppColors.primaryOrange,
                     ),
                     _summaryMetric(
+                      Icons.fitness_center,
+                      'Workout logs',
+                      '${summary.workoutCount}',
+                      AppColors.primaryOrange,
+                    ),
+                    _summaryMetric(
                       Icons.check_circle_outline,
                       'Activities',
                       '${summary.totalActivities}',
@@ -1511,15 +1623,15 @@ class _DietScreenState extends State<DietScreen> {
   }
 
   Widget _buildSummaryDayRow(DietSummaryDay day) {
+    final scheme = Theme.of(context).colorScheme;
+    final accent = day.isGoalHalfMet ? scheme.tertiary : scheme.error;
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: AppColors.cardSurface,
+        color: scheme.surfaceContainer,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: day.isGoalHalfMet ? AppColors.emerald : AppColors.rose,
-        ),
+        border: Border.all(color: accent),
       ),
       child: Row(
         children: [
@@ -1528,7 +1640,7 @@ class _DietScreenState extends State<DietScreen> {
                 ? Icons.check_circle
                 : Icons.radio_button_unchecked,
             size: 15,
-            color: day.isGoalHalfMet ? AppColors.emerald : AppColors.rose,
+            color: accent,
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -1731,6 +1843,11 @@ class _DietScreenState extends State<DietScreen> {
                 label: Text('Rest'),
                 icon: Icon(Icons.bedtime_outlined, size: 16),
               ),
+              ButtonSegment(
+                value: DietActivityType.workout,
+                label: Text('Workout'),
+                icon: Icon(Icons.fitness_center, size: 16),
+              ),
             ],
             selected: {_activityType},
             onSelectionChanged: (selection) {
@@ -1745,8 +1862,10 @@ class _DietScreenState extends State<DietScreen> {
             _buildFoodEditor()
           else if (_activityType == DietActivityType.water)
             _buildWaterEditor()
+          else if (_activityType == DietActivityType.rest)
+            _buildRestEditor()
           else
-            _buildRestEditor(),
+            _buildWorkoutEditor(),
           if (_error != null) ...[
             const SizedBox(height: 10),
             _buildError(_error!),
@@ -1837,14 +1956,22 @@ class _DietScreenState extends State<DietScreen> {
             label: Text(
               _isAnalysing
                   ? (AiModeController.instance.mode == AiMode.local
-                      ? 'Analysing with Local Model…'
-                      : 'Analysing with Gemini…')
+                        ? 'Analysing with Local Model…'
+                        : 'Analysing with Gemini…')
                   : (AiModeController.instance.mode == AiMode.local
-                      ? 'Validate with Local Model'
-                      : 'Validate with Gemini'),
+                        ? 'Validate with Local Model'
+                        : 'Validate with Gemini'),
               style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.bold),
             ),
           ),
+        ),
+        const SizedBox(height: 12),
+        _editorField(
+          label: 'Mark this Entry as',
+          controller: _markedAsController,
+          hint: 'This will be based on user input',
+          icon: Icons.edit_note_outlined,
+          fieldKey: const Key('food-marked-as'),
         ),
         if (_analysis != null) ...[
           const SizedBox(height: 14),
@@ -1881,6 +2008,59 @@ class _DietScreenState extends State<DietScreen> {
         const SizedBox(height: 12),
         Text(
           'Saved water is deducted from your daily water intake goal.',
+          style: GoogleFonts.inter(fontSize: 11, color: AppColors.textSlate),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          height: 46,
+          child: OutlinedButton.icon(
+            onPressed: _saveEntry,
+            icon: const Icon(Icons.save_outlined, size: 16),
+            label: Text(
+              'Save to this slot',
+              style: GoogleFonts.spaceGrotesk(fontWeight: FontWeight.bold),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWorkoutEditor() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _editorField(
+          label: 'TARGET MUSCLE',
+          controller: _workoutTargetMuscleController,
+          hint: 'e.g., Chest',
+          icon: Icons.my_location_outlined,
+          fieldKey: const Key('workout-target-muscle'),
+        ),
+        const SizedBox(height: 12),
+        _editorField(
+          label: 'EXERCISES PERFORMED',
+          controller: _workoutExercisesController,
+          hint: 'e.g., Bench press, incline press, fly',
+          icon: Icons.list_alt_outlined,
+          fieldKey: const Key('workout-exercises-performed'),
+          maxLines: 3,
+        ),
+        const SizedBox(height: 12),
+        _editorField(
+          label: 'WORKOUT DURATION',
+          controller: _workoutDurationController,
+          hint: 'e.g., 45',
+          icon: Icons.timer_outlined,
+          numeric: true,
+          suffixText: 'min',
+          fieldKey: const Key('workout-duration'),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'All three fields are required. Duration is total workout time, '
+          'not hourly slots.',
           style: GoogleFonts.inter(fontSize: 11, color: AppColors.textSlate),
         ),
         const SizedBox(height: 12),
@@ -1957,6 +2137,8 @@ class _DietScreenState extends State<DietScreen> {
     required IconData icon,
     bool numeric = false,
     String? suffixText,
+    Key? fieldKey,
+    int maxLines = 1,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1964,8 +2146,10 @@ class _DietScreenState extends State<DietScreen> {
         _sectionLabel(label),
         const SizedBox(height: 6),
         TextField(
+          key: fieldKey,
           controller: controller,
           keyboardType: numeric ? TextInputType.number : TextInputType.text,
+          maxLines: maxLines,
           style: GoogleFonts.inter(fontSize: 13, color: AppColors.textWhite),
           decoration: InputDecoration(
             hintText: hint,
@@ -2110,6 +2294,8 @@ class _DietScreenState extends State<DietScreen> {
                 ? Icons.restaurant_menu
                 : entry.type == DietActivityType.water
                 ? Icons.water_drop_outlined
+                : entry.type == DietActivityType.workout
+                ? Icons.fitness_center
                 : Icons.bedtime_outlined,
             size: 15,
             color: AppColors.primaryOrange,
@@ -2134,6 +2320,17 @@ class _DietScreenState extends State<DietScreen> {
                     color: AppColors.textSlate,
                   ),
                 ),
+                if (entry.markedAs != null && entry.markedAs!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      'Mark this Entry as: ${entry.markedAs}',
+                      style: GoogleFonts.inter(
+                        fontSize: 9,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ),
                 if (entry.analysis?.generatedBy == GeneratedBy.local)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
@@ -2154,6 +2351,8 @@ class _DietScreenState extends State<DietScreen> {
                 ? '${entry.calories} kcal'
                 : entry.type == DietActivityType.water
                 ? '${entry.waterMl} ml'
+                : entry.type == DietActivityType.workout
+                ? _entryValueText(entry)
                 : _formatSleep(entry.sleepMinutes),
             style: GoogleFonts.spaceGrotesk(
               fontSize: 11,

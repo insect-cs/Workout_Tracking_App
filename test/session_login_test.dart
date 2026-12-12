@@ -2,6 +2,9 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:workout_app/agent/agent_history_store.dart';
+import 'package:workout_app/agent/agent_message.dart';
+import 'package:workout_app/agent/tui_execution.dart';
 import 'package:workout_app/main.dart';
 import 'package:workout_app/services/api_key_service.dart';
 import 'package:workout_app/screens/login_screen.dart';
@@ -15,6 +18,8 @@ import 'package:workout_app/widgets/fitness_avatar.dart';
 
 void main() {
   setUp(() async {
+    await AgentHistoryStore.instance.resetForTesting();
+    await TuiExecutionMonitor.instance.resetForTesting();
     await LocalStore.instance.resetForTesting();
     await ApiKeyStore.instance.resetForTesting();
     SessionState.resetForTesting();
@@ -92,6 +97,35 @@ void main() {
     );
   });
 
+  testWidgets('login palette choice carries into a new user session', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+
+    await tester.tap(find.byKey(const Key('login-palette')));
+    await tester.pumpAndSettle();
+
+    final selectedSeed = ThemeController.seed.value;
+    final selectedPaletteName = ThemeController.paletteName.value;
+    final selectedMode = ThemeController.mode.value;
+    expect(selectedSeed, isNot(ThemeController.palettes.first.seed));
+
+    await createNewUser(tester, name: 'Palette User');
+
+    expect(ThemeController.seed.value, selectedSeed);
+    expect(ThemeController.paletteName.value, selectedPaletteName);
+    expect(ThemeController.mode.value, selectedMode);
+
+    // The choice is persisted in the new session, not merely left in memory.
+    SessionState.resetForTesting();
+    await SessionState.ensureLoaded();
+    // Resetting notifiers does not restore saved state until ThemeController
+    // reloads the active session, matching a full app restart.
+    await ThemeController.reload();
+    expect(ThemeController.seed.value, selectedSeed);
+    expect(ThemeController.paletteName.value, selectedPaletteName);
+  });
+
   testWidgets('a saved session can be resumed without creating a new one', (
     tester,
   ) async {
@@ -159,6 +193,40 @@ void main() {
     expect(WorkoutState.instance.exerciseLogs, isEmpty);
     expect(WorkoutState.instance.currentWorkout.name, isEmpty);
     expect(find.byTooltip('Sign out'), findsOneWidget);
+  });
+
+  testWidgets('deleting a session clears the AI agent chat', (tester) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Continue as guest'));
+    await tester.pumpAndSettle();
+
+    await AgentHistoryStore.instance.save(
+      AgentChatHistory(
+        messages: [
+          AgentChatMessage(
+            id: 'old-chat',
+            role: ChatRole.user,
+            text: 'previous user message',
+            createdAt: DateTime(2026, 1, 2),
+          ),
+        ],
+        mode: 'api',
+      ),
+    );
+    final version = AgentHistoryStore.clearVersion.value;
+
+    await tester.tap(find.byTooltip('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Delete saved session'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+
+    expect(SessionState.hasSession, isFalse);
+    expect(AgentHistoryStore.clearVersion.value, version + 1);
+    final history = await AgentHistoryStore.instance.load();
+    expect(history?.messages ?? const [], isEmpty);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('new user follows the same sign-out and delete rule', (

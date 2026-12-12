@@ -551,6 +551,10 @@ class TuiExecutionMonitor extends ChangeNotifier {
     cancelAllActive();
     _records.clear();
     _cancelled.clear();
+    if (_testMode) {
+      notifyListeners();
+      return;
+    }
     try {
       await _box?.clear();
       await _box?.flush();

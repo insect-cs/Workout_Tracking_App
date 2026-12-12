@@ -8,6 +8,7 @@ import 'services/api_key_service.dart';
 import 'services/local_store.dart';
 import 'ai/ai_mode.dart';
 import 'state/diet_state.dart';
+import 'state/local_model_preferences.dart';
 import 'state/session_state.dart';
 import 'state/workout_state.dart';
 import 'theme/app_theme.dart';
@@ -25,6 +26,7 @@ Future<void> main() async {
   await SessionState.ensureLoaded();
   await AiModeController.instance.ensureLoaded();
   await ApiKeyStore.instance.ensureLoaded();
+  await LocalModelPreferences.ensureLoaded();
 
   // A signed-out or brand-new device stays on the login gate; no user data is
   // loaded until a profile is selected.

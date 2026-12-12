@@ -48,6 +48,43 @@ void main() {
       expect(result, bytes.sublist(0, 24));
     });
 
+    test('re-packs padded single-plane NV21 row strides', () {
+      const width = 4;
+      const height = 4;
+      const stride = 8;
+      final source = Uint8List(40); // Padded Y rows + packed VU chroma rows.
+      for (var row = 0; row < height; row++) {
+        for (var col = 0; col < width; col++) {
+          source[row * stride + col] = row * width + col + 1;
+        }
+      }
+      // Two packed VU chroma rows at stride * height; no chroma-row padding.
+      source.setRange(32, 36, [200, 100, 202, 102]);
+      source.setRange(36, 40, [204, 104, 206, 106]);
+
+      final image = CameraImage.fromPlatformInterface(
+        CameraImageData(
+          format: const CameraImageFormat(ImageFormatGroup.nv21, raw: 17),
+          width: width,
+          height: height,
+          planes: [
+            CameraImagePlane(
+              bytes: source,
+              bytesPerRow: stride,
+              bytesPerPixel: 1,
+            ),
+          ],
+        ),
+      );
+
+      final result = packedNv21FromCameraImage(image);
+
+      expect(result, isNotNull);
+      expect(result!.length, width * height * 3 ~/ 2);
+      expect(result.sublist(0, 16), List<int>.generate(16, (i) => i + 1));
+      expect(result.sublist(16), [200, 100, 202, 102, 204, 104, 206, 106]);
+    });
+
     test('rejects a buffer that is too short', () {
       final result = packedNv21FromCameraImage(_nv21Image(Uint8List(4 * 4)));
       expect(result, isNull);

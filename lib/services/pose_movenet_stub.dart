@@ -21,6 +21,7 @@ abstract final class PoseMoveNetService {
     CameraImage image, {
     required CameraDescription camera,
     bool mirrorX = false,
+    int? frameRotationDegrees,
   }) async => null;
 
   static void reset() {}

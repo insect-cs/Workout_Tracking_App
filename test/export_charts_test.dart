@@ -90,8 +90,20 @@ void main() {
     expect(csv, contains('Diet Summary Export'));
     expect(csv, contains('DAILY BREAKDOWN'));
     expect(csv, contains('GRAPH DATA'));
+    expect(csv, contains('Calorie count (kcal)'));
+    expect(csv, contains('Water count (ml)'));
+    expect(csv, contains('Sleep count (hours)'));
     expect(csv, contains('Calories bar'));
     expect(csv, contains('█████░░░░░'));
+
+    final graph = csv.substring(csv.indexOf('GRAPH DATA'));
+    final row = graph
+        .split('\n')
+        .firstWhere((line) => line.startsWith('2026-01-05'));
+    final cells = row.split(',');
+    expect(cells[1], '1000'); // calorie count
+    expect(cells[3], '1250'); // water count in ml
+    expect(cells[5], '4'); // sleep count in hours (240 minutes)
   });
 
   test('both PDF exports render with their graphs', () async {

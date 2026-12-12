@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../state/navigation_preferences.dart';
 import '../state/session_state.dart';
 import '../theme/app_colors.dart';
 import 'fitness_avatar.dart';
@@ -27,6 +28,7 @@ class ProfileSettingsPanel extends StatefulWidget {
     required this.savedProfile,
     required this.onSave,
     required this.onClose,
+    this.maxHeight = 560,
   });
 
   /// Whether the panel is expanded (drives the entrance/exit animations).
@@ -40,6 +42,10 @@ class ProfileSettingsPanel extends StatefulWidget {
 
   /// Collapses the panel, discarding any unsaved draft.
   final VoidCallback onClose;
+
+  /// Maximum height supplied by Home so the panel never covers the bottom
+  /// navigation. Defaults to a comfortable height on large screens.
+  final double maxHeight;
 
   @override
   State<ProfileSettingsPanel> createState() => _ProfileSettingsPanelState();
@@ -186,9 +192,9 @@ class _ProfileSettingsPanelState extends State<ProfileSettingsPanel> {
         _draft.gender ?? widget.savedProfile.gender ?? FitnessAvatarGender.male;
 
     return ConstrainedBox(
-      // Caps the panel on small screens so it never overflows the available
-      // height or covers the bottom navigation.
-      constraints: const BoxConstraints(maxHeight: 460),
+      // Home passes the space left under its header, so the extra
+      // Customisation row can never cover the bottom navigation.
+      constraints: BoxConstraints(maxHeight: widget.maxHeight),
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 16),
         padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
@@ -245,10 +251,10 @@ class _ProfileSettingsPanelState extends State<ProfileSettingsPanel> {
                     key: const Key('profile-avatar-preview'),
                     gender: previewGender,
                     avatarId: _draft.avatarId,
-                    size: 84,
+                    size: 70,
                     animate: true,
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 10),
                   TextField(
                     key: const Key('profile-name-field'),
                     controller: _nameController,
@@ -317,6 +323,8 @@ class _ProfileSettingsPanelState extends State<ProfileSettingsPanel> {
                     enabled: !_saving,
                     onSelected: _setAvatar,
                   ),
+                  const SizedBox(height: 10),
+                  _buildCustomisation(),
                   if (_saveError != null) ...[
                     const SizedBox(height: 12),
                     Text(
@@ -359,6 +367,123 @@ class _ProfileSettingsPanelState extends State<ProfileSettingsPanel> {
                   ),
                 ],
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Navigation style lives outside the profile draft: a tap applies and
+  /// persists the choice immediately, while Cancel/Save only affect the
+  /// username, gender and avatar above.
+  Widget _buildCustomisation() {
+    return ValueListenableBuilder<NavigationStyle>(
+      valueListenable: NavigationPreferences.style,
+      builder: (context, selectedStyle, _) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'CUSTOMISATION',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.spaceGrotesk(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 2,
+                color: AppColors.textSlate,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: NavigationStyleOption(
+                    style: NavigationStyle.defaultStyle,
+                    selected: selectedStyle.isDefault,
+                    onSelected: () => NavigationPreferences.setStyle(
+                      NavigationStyle.defaultStyle,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: NavigationStyleOption(
+                    style: NavigationStyle.minimal,
+                    selected: selectedStyle.isMinimal,
+                    onSelected: () =>
+                        NavigationPreferences.setStyle(NavigationStyle.minimal),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Compact selectable tile for a bottom-navigation style.
+class NavigationStyleOption extends StatelessWidget {
+  const NavigationStyleOption({
+    super.key,
+    required this.style,
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final NavigationStyle style;
+  final bool selected;
+  final VoidCallback onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = style.isDefault ? Icons.view_agenda : Icons.dashboard_outlined;
+    return Semantics(
+      key: Key('customisation-nav-${style.storageValue}'),
+      button: true,
+      selected: selected,
+      label: '${style.label} navigation style',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: Key('nav-style-${style.storageValue}'),
+          onTap: onSelected,
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: selected ? AppColors.orangeSoft : AppColors.cardSurface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: selected ? AppColors.orangeBorder : AppColors.border,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 18,
+                  color: selected
+                      ? AppColors.primaryOrange
+                      : AppColors.textSlate,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    style.label,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: selected
+                          ? AppColors.textWhite
+                          : AppColors.textSlate,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

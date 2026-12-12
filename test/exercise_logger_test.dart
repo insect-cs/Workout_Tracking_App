@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:workout_app/models/workout_models.dart';
 import 'package:workout_app/screens/exercise_logger_screen.dart';
 import 'package:workout_app/services/local_store.dart';
 import 'package:workout_app/state/workout_state.dart';
@@ -20,10 +21,7 @@ void main() {
     final state = WorkoutState();
     await tester.pumpWidget(
       MaterialApp(
-        home: ExerciseLoggerScreen(
-          state: state,
-          onBackToHome: () {},
-        ),
+        home: ExerciseLoggerScreen(state: state, onBackToHome: () {}),
       ),
     );
     await tester.pumpAndSettle();
@@ -52,6 +50,49 @@ void main() {
     expect(state.exerciseLogs.first.exerciseName, 'Cable Fly');
   });
 
+  testWidgets('History shows per-set work and rest counts in minutes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final state = WorkoutState();
+    state.addExerciseLog(
+      WorkoutSessionLog(
+        id: 'minutes-history',
+        exerciseName: 'Bench Press',
+        category: 'Chest',
+        timestamp: DateTime(2026, 12, 8),
+        totalDurationSeconds: 240,
+        sets: [
+          ExerciseSetLog(
+            setNumber: 1,
+            weight: 60,
+            reps: 8,
+            durationSeconds: 90,
+            restSeconds: 150,
+            completedAt: DateTime(2026, 12, 8),
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ExerciseLoggerScreen(state: state, onBackToHome: () {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('HISTORY'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1.5 min work • 2.5 min rest'), findsOneWidget);
+    expect(find.textContaining('90s work'), findsNothing);
+    expect(find.textContaining('150s rest'), findsNothing);
+  });
+
   testWidgets('picking from the library updates the editable name field', (
     tester,
   ) async {
@@ -62,10 +103,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
-        home: ExerciseLoggerScreen(
-          state: WorkoutState(),
-          onBackToHome: () {},
-        ),
+        home: ExerciseLoggerScreen(state: WorkoutState(), onBackToHome: () {}),
       ),
     );
     await tester.pumpAndSettle();

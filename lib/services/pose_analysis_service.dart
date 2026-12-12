@@ -213,6 +213,7 @@ class PoseAnalysisService {
     CameraImage image, {
     required CameraDescription camera,
     bool mirrorX = false,
+    int? frameRotationDegrees,
   }) async {
     _lastNativeDetectionError = null;
 
@@ -224,6 +225,7 @@ class PoseAnalysisService {
         image,
         camera: camera,
         mirrorX: mirrorX,
+        frameRotationDegrees: frameRotationDegrees,
       );
       final moveNetError = PoseMoveNetService.lastError;
       if (moveNetError != null) {
@@ -236,7 +238,10 @@ class PoseAnalysisService {
         return null;
       }
       _emptyFrameCount = 0;
-      _requestDepthSample(image, camera);
+      _requestDepthSample(
+        image,
+        frameRotationDegrees ?? _sensorRotationDegrees(camera),
+      );
       return applyDepthToKeypoints(moveNetKeypoints);
     }
 
@@ -334,9 +339,16 @@ class PoseAnalysisService {
     }
   }
 
+  static int _sensorRotationDegrees(CameraDescription camera) {
+    return InputImageRotationValue.fromRawValue(camera.sensorOrientation) ==
+            null
+        ? 0
+        : camera.sensorOrientation;
+  }
+
   /// Requests an ML Kit depth sample without blocking the MoveNet stream. Only
   /// one sample is ever in flight, and samples are throttled to four per second.
-  static void _requestDepthSample(CameraImage image, CameraDescription camera) {
+  static void _requestDepthSample(CameraImage image, int rotationDegrees) {
     final now = DateTime.now();
     final last = _lastDepthSampleAt;
     if (_depthSampleInFlight ||
@@ -347,7 +359,7 @@ class PoseAnalysisService {
     _depthSampleInFlight = true;
     final session = _depthSession;
     unawaited(
-      _sampleDepth(image, camera, session).whenComplete(() {
+      _sampleDepth(image, rotationDegrees, session).whenComplete(() {
         _depthSampleInFlight = false;
       }),
     );
@@ -355,7 +367,7 @@ class PoseAnalysisService {
 
   static Future<void> _sampleDepth(
     CameraImage image,
-    CameraDescription camera,
+    int rotationDegrees,
     int session,
   ) async {
     try {
@@ -363,7 +375,7 @@ class PoseAnalysisService {
       if (nv21 == null) return;
 
       final rotation =
-          InputImageRotationValue.fromRawValue(camera.sensorOrientation) ??
+          InputImageRotationValue.fromRawValue(rotationDegrees) ??
           InputImageRotation.rotation0deg;
       final inputImage = InputImage.fromBytes(
         bytes: nv21,
@@ -491,41 +503,33 @@ class PoseAnalysisService {
       final pose = poses.first;
       final keypoints = <PoseKeypoint>[];
 
-      // Convert ML Kit landmarks
+      // Convert ML Kit landmarks against the FULL source image. Normalizing
+      // against landmark bounds would rescale the body and break alignment.
       final landmarks = pose.landmarks;
+      final imageBytes = await File(imagePath).readAsBytes();
+      final codec = await ui.instantiateImageCodec(imageBytes);
+      final frame = await codec.getNextFrame();
+      final frameWidth = frame.image.width.toDouble();
+      final frameHeight = frame.image.height.toDouble();
+      final frameImageWidth = frame.image.width;
+      final frameImageHeight = frame.image.height;
+      frame.image.dispose();
+      codec.dispose();
+      if (frameImageWidth <= 0 || frameImageHeight <= 0) return null;
 
-      // Find bounds for normalization
-      double minX = double.infinity, maxX = -double.infinity;
-      double minY = double.infinity, maxY = -double.infinity;
-
-      for (final lm in landmarks.values) {
-        if (lm.x < minX) minX = lm.x;
-        if (lm.x > maxX) maxX = lm.x;
-        if (lm.y < minY) minY = lm.y;
-        if (lm.y > maxY) maxY = lm.y;
-      }
-
-      final width = (maxX - minX).abs();
-      final height = (maxY - minY).abs();
-
-      // ML Kit's z is in image pixels like x/y. Normalize by the visible body
-      // width here because static-image analysis does not carry frame metadata.
-      final depthScale = width > 0 ? width : 1.0;
+      final depthScale = frameWidth > 0 ? frameWidth : 1.0;
       landmarks.forEach((type, landmark) {
-        final normX = width > 0
-            ? ((landmark.x - minX) / width).clamp(0.05, 0.95)
-            : 0.5;
-        final normY = height > 0
-            ? ((landmark.y - minY) / height).clamp(0.05, 0.95)
-            : 0.5;
-
         keypoints.add(
           PoseKeypoint(
             name: _landmarkTypeName(type),
-            x: normX,
-            y: normY,
+            x: frameWidth > 0
+                ? (landmark.x / frameWidth).clamp(0.0, 1.0).toDouble()
+                : 0.5,
+            y: frameHeight > 0
+                ? (landmark.y / frameHeight).clamp(0.0, 1.0).toDouble()
+                : 0.5,
             confidence: landmark.likelihood,
-            z: (landmark.z / depthScale).clamp(-1.0, 1.0),
+            z: (landmark.z / depthScale).clamp(-1.0, 1.0).toDouble(),
           ),
         );
       });
@@ -740,7 +744,9 @@ Return ONLY valid JSON (no markdown, no backticks):
 
     final parsed = AiJson.tryDecodeObject(rawText);
     if (parsed == null) {
-      throw Exception('The AI returned an unexpected response. Please try again.');
+      throw Exception(
+        'The AI returned an unexpected response. Please try again.',
+      );
     }
 
     List<PoseKeypoint> finalKeypoints;
@@ -838,11 +844,50 @@ Uint8List? packedNv21FromCameraImage(CameraImage image) {
   if (planes.isEmpty) return null;
 
   if (planes.length == 1) {
-    final bytes = planes.first.bytes;
+    final plane = planes.first;
+    final bytes = plane.bytes;
     // A padded NV21 buffer from CameraX can be longer than ML Kit expects.
-    // Y and VU bytes are already packed contiguously, so trimming is enough.
+    // Normally Y + VU are packed contiguously and only trailing allocation
+    // padding needs trimming. When the platform reports padded row strides,
+    // reconstruct a tightly packed NV21 frame instead of slicing real pixels.
     if (bytes.length < expectedLength) return null;
     if (bytes.length == expectedLength) return bytes;
+
+    final sourceStride = plane.bytesPerRow;
+    if (sourceStride > width) {
+      final output = Uint8List(expectedLength);
+      var outputOffset = width * height;
+
+      for (var row = 0; row < height; row++) {
+        final sourceOffset = row * sourceStride;
+        if (sourceOffset + width > bytes.length) return null;
+        output.setRange(row * width, row * width + width, bytes, sourceOffset);
+      }
+
+      final chromaSourceOffset = height * sourceStride;
+      final chromaRows = height ~/ 2;
+      final chromaRowBytes = width; // Two bytes per shared 2x2 chroma sample.
+      final chromaStride =
+          bytes.length >=
+              chromaSourceOffset +
+                  (chromaRows - 1) * sourceStride +
+                  chromaRowBytes
+          ? sourceStride
+          : chromaRowBytes;
+      for (var row = 0; row < chromaRows; row++) {
+        final sourceOffset = chromaSourceOffset + row * chromaStride;
+        if (sourceOffset + chromaRowBytes > bytes.length) return null;
+        output.setRange(
+          outputOffset,
+          outputOffset + chromaRowBytes,
+          bytes,
+          sourceOffset,
+        );
+        outputOffset += chromaRowBytes;
+      }
+      return output;
+    }
+
     return Uint8List.sublistView(bytes, 0, expectedLength);
   }
 

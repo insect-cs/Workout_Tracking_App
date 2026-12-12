@@ -158,6 +158,41 @@ void main() {
     expect(entries.single.slotHour, AppAgentTools.slotSynonyms['lunch']);
   });
 
+  test('set_food_calories updates one slot entry without duplicating it',
+      () async {
+    await tools.run('add_food', {
+      'slot': 'breakfast',
+      'name': 'Eggs',
+      'quantity': '2',
+      'unit': 'pcs',
+      'calories': 0,
+    });
+    final before = DietState.instance.day(DateTime.now()).entries.single;
+
+    final updated = await tools.run('set_food_calories', {
+      'slot': 'breakfast',
+      'name': 'Eggs',
+      'calories': 140,
+    });
+
+    expect(updated.ok, isTrue);
+    expect(updated.message, contains('140 kcal'));
+    final entries = DietState.instance.day(DateTime.now()).entries;
+    expect(entries, hasLength(1));
+    expect(entries.single.id, before.id);
+    expect(entries.single.calories, 140);
+    expect(entries.single.detail, before.detail);
+    expect(entries.single.slotHour, before.slotHour);
+
+    final missing = await tools.run('set_food_calories', {
+      'slot': 'dinner',
+      'name': 'Eggs',
+      'calories': 100,
+    });
+    expect(missing.ok, isFalse);
+    expect(missing.message, contains('No food named'));
+  });
+
   test('remove_food and delete_workout return PendingAction', () async {
     await tools.run('add_food', {
       'slot': 'breakfast',

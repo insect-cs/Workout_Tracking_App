@@ -35,6 +35,7 @@ class DietExportService {
     sb.writeln('Food activities,${data.foodCount}');
     sb.writeln('Water activities,${data.waterCount}');
     sb.writeln('Rest / sleep activities,${data.restCount}');
+    sb.writeln('Workout activities,${data.workoutCount}');
     sb.writeln();
 
     sb.writeln('DAILY BREAKDOWN');
@@ -62,7 +63,7 @@ class DietExportService {
       final entry = item.entry;
       sb.writeln(
         '${_date(item.date)},${_csvCell(slotLabel(entry.slotHour))},'
-        '${entry.type.name},${_csvCell(entry.label)},'
+        '${dietActivityTypeLabel(entry.type)},${_csvCell(entry.label)},'
         '${_csvCell(entry.detail)},${entry.quantityUnit ?? ''},'
         '${entry.calories},${entry.waterMl},${entry.sleepMinutes}',
       );
@@ -72,7 +73,8 @@ class DietExportService {
 
     sb.writeln('GRAPH DATA (10-cell bars scaled to each daily goal)');
     sb.writeln(
-      'Date,Calories,Calories bar,Water (ml),Water bar,Sleep,Sleep bar',
+      'Date,Calorie count (kcal),Calories bar,Water count (ml),Water bar,'
+      'Sleep count (hours),Sleep bar',
     );
     for (final day in data.days) {
       sb.writeln(
@@ -80,7 +82,7 @@ class DietExportService {
         '${ExportCharts.sparkline(day.caloriesConsumed.toDouble(), day.calorieGoal.toDouble())},'
         '${day.waterConsumedMl},'
         '${ExportCharts.sparkline(day.waterConsumedMl.toDouble(), day.waterGoalMl.toDouble())},'
-        '${_csvCell(_fmtSleep(day.sleepMinutes))},'
+        '${_formatHours(day.sleepMinutes)},'
         '${ExportCharts.sparkline(day.sleepMinutes.toDouble(), day.restGoalMinutes.toDouble())}',
       );
     }
@@ -98,8 +100,9 @@ class DietExportService {
       ['Water consumed', '${data.totalWaterMl} ml'],
       ['Total sleep', _fmtSleep(data.totalSleepMinutes)],
       [
-        'Food / Water / Rest',
-        '${data.foodCount} / ${data.waterCount} / ${data.restCount}',
+        'Food / Water / Rest / Workout',
+        '${data.foodCount} / ${data.waterCount} / ${data.restCount} / '
+            '${data.workoutCount}',
       ],
       ['Week calorie goal', '${data.weekCalorieGoal} kcal'],
       ['Week water goal', '${data.weekWaterGoalMl} ml'],
@@ -123,7 +126,7 @@ class DietExportService {
           (item) => [
             _date(item.date),
             slotLabel(item.entry.slotHour),
-            item.entry.type.name,
+            dietActivityTypeLabel(item.entry.type),
             item.entry.label,
             item.entry.detail,
             item.entry.quantityUnit ?? '',
@@ -131,6 +134,8 @@ class DietExportService {
                 ? '${item.entry.calories} kcal'
                 : item.entry.type == DietActivityType.water
                 ? '${item.entry.waterMl} ml'
+                : item.entry.type == DietActivityType.workout
+                ? _fmtDuration(item.entry)
                 : _fmtSleep(item.entry.sleepMinutes),
           ],
         )
@@ -203,54 +208,57 @@ class DietExportService {
           else ...[
             pw.Text(
               'Calories (kcal eaten vs goal)',
-              style: pw.TextStyle(
-                fontSize: 10,
-                fontWeight: pw.FontWeight.bold,
-              ),
+              style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
             ),
             pw.SizedBox(height: 4),
-            ExportCharts.groupedBarChart([
-              for (final day in data.days)
-                (
-                  label: _date(day.date),
-                  actual: day.caloriesConsumed.toDouble(),
-                  target: day.calorieGoal.toDouble(),
-                ),
-            ]),
+            ExportCharts.groupedBarChart(
+              [
+                for (final day in data.days)
+                  (
+                    label: _date(day.date),
+                    actual: day.caloriesConsumed.toDouble(),
+                    target: day.calorieGoal.toDouble(),
+                  ),
+              ],
+              showValues: true,
+              valueSuffix: ' kcal',
+            ),
             pw.SizedBox(height: 14),
             pw.Text(
               'Water (ml drunk vs goal)',
-              style: pw.TextStyle(
-                fontSize: 10,
-                fontWeight: pw.FontWeight.bold,
-              ),
+              style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
             ),
             pw.SizedBox(height: 4),
-            ExportCharts.groupedBarChart([
-              for (final day in data.days)
-                (
-                  label: _date(day.date),
-                  actual: day.waterConsumedMl.toDouble(),
-                  target: day.waterGoalMl.toDouble(),
-                ),
-            ]),
+            ExportCharts.groupedBarChart(
+              [
+                for (final day in data.days)
+                  (
+                    label: _date(day.date),
+                    actual: day.waterConsumedMl.toDouble(),
+                    target: day.waterGoalMl.toDouble(),
+                  ),
+              ],
+              showValues: true,
+              valueSuffix: ' ml',
+            ),
             pw.SizedBox(height: 14),
             pw.Text(
-              'Sleep (minutes tracked vs goal)',
-              style: pw.TextStyle(
-                fontSize: 10,
-                fontWeight: pw.FontWeight.bold,
-              ),
+              'Sleep (hours tracked vs goal)',
+              style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
             ),
             pw.SizedBox(height: 4),
-            ExportCharts.groupedBarChart([
-              for (final day in data.days)
-                (
-                  label: _date(day.date),
-                  actual: day.sleepMinutes.toDouble(),
-                  target: day.restGoalMinutes.toDouble(),
-                ),
-            ]),
+            ExportCharts.groupedBarChart(
+              [
+                for (final day in data.days)
+                  (
+                    label: _date(day.date),
+                    actual: day.sleepMinutes / 60,
+                    target: day.restGoalMinutes / 60,
+                  ),
+              ],
+              showValues: true,
+              valueSuffix: ' h',
+            ),
           ],
           pw.SizedBox(height: 14),
           pw.Text(
@@ -314,11 +322,29 @@ class DietExportService {
       '${date.year}-${date.month.toString().padLeft(2, '0')}-'
       '${date.day.toString().padLeft(2, '0')}';
 
+  static String _formatHours(int minutes) {
+    if (minutes <= 0) return '0';
+    final fixed = (minutes / 60).toStringAsFixed(2);
+    final trimmed = fixed.replaceFirst(RegExp(r'\.?0+$'), '');
+    return trimmed.isEmpty ? '0' : trimmed;
+  }
+
   static String _fmtSleep(int minutes) {
     final hours = minutes ~/ 60;
     final mins = minutes % 60;
     if (hours == 0) return '${mins}m';
     return mins == 0 ? '${hours}h' : '${hours}h ${mins}m';
+  }
+
+  /// Workout entries carry the real session interval; show its duration.
+  static String _fmtDuration(DietEntry entry) {
+    final start = entry.startedAt;
+    final end = entry.endedAt;
+    if (start == null || end == null || !end.isAfter(start)) {
+      return 'Workout';
+    }
+    final minutes = end.difference(start).inMinutes;
+    return _fmtSleep(minutes);
   }
 
   static String _csvCell(String value) {

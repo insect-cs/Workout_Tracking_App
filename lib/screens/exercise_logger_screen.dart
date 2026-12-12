@@ -371,6 +371,14 @@ class _ExerciseLoggerScreenState extends State<ExerciseLoggerScreen>
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
+  /// Formats seconds as a trimmed minute count for per-set history.
+  String _formatMinutesFromSeconds(int totalSeconds) {
+    if (totalSeconds <= 0) return '0';
+    final fixed = (totalSeconds / 60).toStringAsFixed(2);
+    final trimmed = fixed.replaceFirst(RegExp(r'\.?0+$'), '');
+    return trimmed.isEmpty || trimmed == '-' ? '0' : trimmed;
+  }
+
   /// Formats a weight double cleanly: 32.0 → "32", 32.5 → "32.5"
   String _formatWeight(double w) {
     if (w == w.truncateToDouble()) return w.toInt().toString();
@@ -1404,7 +1412,7 @@ class _ExerciseLoggerScreenState extends State<ExerciseLoggerScreen>
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        '${s.durationSeconds}s work',
+                        '${_formatMinutesFromSeconds(s.durationSeconds)} min work',
                         style: GoogleFonts.inter(
                           fontSize: 11,
                           color: AppColors.textSlate,
@@ -1674,57 +1682,69 @@ class _ExerciseLoggerScreenState extends State<ExerciseLoggerScreen>
                 ),
                 const SizedBox(height: 12),
 
-                // Metrics Chips Row
+                // Metrics Chips Row. Duration-only sessions logged from the
+                // diet planner have no per-set data, so show their actual
+                // duration instead of empty sets/reps/volume chips.
                 Row(
                   children: [
-                    _buildMetricPill(
-                      Icons.fitness_center,
-                      '${log.sets.length} Sets',
-                    ),
-                    const SizedBox(width: 8),
-                    _buildMetricPill(Icons.repeat, '${log.totalReps} Reps'),
-                    const SizedBox(width: 8),
-                    _buildMetricPill(
-                      Icons.arrow_upward,
-                      'Max ${_formatWeight(log.maxWeight)} kg',
-                    ),
-                    const SizedBox(width: 8),
-                    _buildMetricPill(
-                      Icons.scale,
-                      '${log.totalVolume.toInt()} kg vol',
-                    ),
+                    if (log.sets.isEmpty)
+                      _buildMetricPill(
+                        Icons.timer_outlined,
+                        _formatTime(log.totalDurationSeconds),
+                      )
+                    else ...[
+                      _buildMetricPill(
+                        Icons.fitness_center,
+                        '${log.sets.length} Sets',
+                      ),
+                      const SizedBox(width: 8),
+                      _buildMetricPill(Icons.repeat, '${log.totalReps} Reps'),
+                      const SizedBox(width: 8),
+                      _buildMetricPill(
+                        Icons.arrow_upward,
+                        'Max ${_formatWeight(log.maxWeight)} kg',
+                      ),
+                      const SizedBox(width: 8),
+                      _buildMetricPill(
+                        Icons.scale,
+                        '${log.totalVolume.toInt()} kg vol',
+                      ),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 12),
-                Divider(color: AppColors.border, height: 1),
-                const SizedBox(height: 10),
+                if (log.sets.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Divider(color: AppColors.border, height: 1),
+                  const SizedBox(height: 10),
 
-                // Sets Details Grid/List
-                ...log.sets.map((s) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 3),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Set ${s.setNumber}:  ${_formatWeight(s.weight)} kg  ×  ${s.reps} reps',
-                          style: GoogleFonts.spaceGrotesk(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textLight,
+                  // Sets Details Grid/List
+                  ...log.sets.map((s) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Set ${s.setNumber}:  ${_formatWeight(s.weight)} kg  ×  ${s.reps} reps',
+                            style: GoogleFonts.spaceGrotesk(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textLight,
+                            ),
                           ),
-                        ),
-                        Text(
-                          '${s.durationSeconds}s work • ${s.restSeconds}s rest',
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            color: AppColors.textMuted,
+                          Text(
+                            '${_formatMinutesFromSeconds(s.durationSeconds)} min work • '
+                            '${_formatMinutesFromSeconds(s.restSeconds)} min rest',
+                            style: GoogleFonts.inter(
+                              fontSize: 11,
+                              color: AppColors.textMuted,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-                  );
-                }),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
 
                 if (log.notes.isNotEmpty) ...[
                   const SizedBox(height: 10),

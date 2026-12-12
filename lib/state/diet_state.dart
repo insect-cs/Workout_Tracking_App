@@ -96,13 +96,18 @@ class DietState extends ChangeNotifier {
     int? restGoalMinutes,
   }) {
     final current = day(date);
-    _days[keyFor(date)] = DietDay(
+    final updated = DietDay(
       calorieGoal: calorieGoal ?? current.calorieGoal,
       waterGoalMl: waterGoalMl ?? current.waterGoalMl,
       restGoalMinutes: restGoalMinutes ?? current.restGoalMinutes,
       entries: current.entries,
     );
+    _days[keyFor(date)] = updated;
+    // Daily and weekly goals are two views of the same target: a day's goal
+    // always represents one seventh of the week's goal.
+    _storeWeekFromDaily(date, updated);
     unawaited(_persistDays());
+    unawaited(_persistWeekGoals());
     notifyListeners();
   }
 
@@ -118,6 +123,169 @@ class DietState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Adds every [entry] to its own calendar day and persists the changed days
+  /// once. Interval sessions use this so a midnight-crossing sleep/workout is
+  /// written atomically instead of notifying once per hourly slot.
+  Future<void> addSessionEntries(Iterable<DietEntry> entries) async {
+    final incoming = entries.toList(growable: false);
+    if (incoming.isEmpty) return;
+
+    final grouped = <DateTime, List<DietEntry>>{};
+    for (final entry in incoming) {
+      final date = DateTime(
+        entry.createdAt.year,
+        entry.createdAt.month,
+        entry.createdAt.day,
+      );
+      grouped.putIfAbsent(date, () => <DietEntry>[]).add(entry);
+    }
+
+    grouped.forEach((date, newEntries) {
+      final current = day(date);
+      _days[keyFor(date)] = DietDay(
+        calorieGoal: current.calorieGoal,
+        waterGoalMl: current.waterGoalMl,
+        restGoalMinutes: current.restGoalMinutes,
+        entries: [...current.entries, ...newEntries],
+      );
+    });
+    await _persistDays();
+    notifyListeners();
+  }
+
+  /// All saved entries linked to one sleep/workout session id.
+  List<DietEntry> entriesForSession(String sessionId) {
+    final found = <DietEntry>[];
+    for (final snapshot in daySnapshots) {
+      found.addAll(snapshot.day.entriesForSession(sessionId));
+    }
+    return found;
+  }
+
+  bool hasSession(String sessionId) => entriesForSession(sessionId).isNotEmpty;
+
+  /// Finds an already logged interval session of [type] with the exact
+  /// [start]/[end] timestamps. Used to prevent duplicate submissions even when
+  /// the caller does not know (or re-supply) the generated session id.
+  DietEntry? findSessionEntry({
+    required DietActivityType type,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    for (final snapshot in daySnapshots) {
+      for (final entry in snapshot.day.entries) {
+        if (entry.type == type &&
+            entry.startedAt == start &&
+            entry.endedAt == end) {
+          return entry;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Builds one activity entry per hourly slot (0-23) intersecting
+  /// [start]-[end], including a session that crosses midnight or spans
+  /// several calendar days.
+  ///
+  /// Every entry keeps the real session [start]/[end] and shares [sessionId].
+  /// Sleep/rest entries also store how many minutes of that slot the session
+  /// covered, so the sum of the hourly entries equals the actual duration
+  /// instead of the number of occupied slots. Workout duration is derived from
+  /// the same timestamps. Existing food/water/activity entries are never
+  /// replaced; these entries are appended to their calendar day.
+  static List<DietEntry> allocateHourlySessionEntries({
+    required String sessionId,
+    required DateTime start,
+    required DateTime end,
+    required DietActivityType type,
+    required String label,
+    required String detail,
+    String? targetMuscle,
+    String? exercisesPerformed,
+    int? workoutDurationMinutes,
+  }) {
+    if (sessionId.trim().isEmpty) {
+      throw ArgumentError.value(sessionId, 'sessionId', 'must not be empty');
+    }
+    if (!end.isAfter(start)) {
+      throw ArgumentError.value(end, 'end', 'must be after start');
+    }
+    if (type != DietActivityType.rest && type != DietActivityType.workout) {
+      throw ArgumentError.value(type, 'type', 'must be rest or workout');
+    }
+
+    final entries = <DietEntry>[];
+    var currentDay = DateTime(start.year, start.month, start.day);
+    final lastDay = DateTime(end.year, end.month, end.day);
+    while (!currentDay.isAfter(lastDay)) {
+      for (var hour = 0; hour < 24; hour++) {
+        final slotStart = DateTime(
+          currentDay.year,
+          currentDay.month,
+          currentDay.day,
+          hour,
+        );
+        final slotEnd = slotStart.add(const Duration(hours: 1));
+        // Half-open interval [start, end): an interval ending exactly on an
+        // hour boundary does not occupy the next slot.
+        if (!end.isAfter(slotStart) || !start.isBefore(slotEnd)) continue;
+
+        final from = start.isAfter(slotStart) ? start : slotStart;
+        final to = end.isBefore(slotEnd) ? end : slotEnd;
+        final sleepMinutes = type == DietActivityType.rest && to.isAfter(from)
+            ? (to.difference(from).inSeconds / 60).round()
+            : 0;
+
+        entries.add(
+          DietEntry(
+            id: '$sessionId-${keyFor(currentDay).replaceAll('-', '')}-$hour',
+            slotHour: hour,
+            type: type,
+            label: label,
+            detail: detail,
+            sleepMinutes: sleepMinutes,
+            sessionId: sessionId,
+            startedAt: start,
+            endedAt: end,
+            createdAt: slotStart,
+            targetMuscle: targetMuscle,
+            exercisesPerformed: exercisesPerformed,
+            workoutDurationMinutes: workoutDurationMinutes,
+          ),
+        );
+      }
+      currentDay = DateTime(
+        currentDay.year,
+        currentDay.month,
+        currentDay.day + 1,
+      );
+    }
+
+    // A session may start/end with seconds that do not divide evenly into
+    // hourly slots. Keep the hourly total equal to the real session duration
+    // (rounded to whole minutes) by adjusting the final entry slightly.
+    if (type == DietActivityType.rest && entries.isNotEmpty) {
+      final totalMinutes = (end.difference(start).inSeconds / 60).round();
+      final allocated = entries.fold<int>(
+        0,
+        (sum, entry) => sum + entry.sleepMinutes,
+      );
+      final residual = totalMinutes - allocated;
+      if (residual != 0) {
+        final last = entries.removeLast();
+        entries.add(
+          last.copyWith(
+            sleepMinutes: (last.sleepMinutes + residual)
+                .clamp(0, 24 * 60)
+                .toInt(),
+          ),
+        );
+      }
+    }
+    return entries;
+  }
+
   void removeEntry(DateTime date, String id) {
     final current = day(date);
     _days[keyFor(date)] = DietDay(
@@ -125,6 +293,22 @@ class DietState extends ChangeNotifier {
       waterGoalMl: current.waterGoalMl,
       restGoalMinutes: current.restGoalMinutes,
       entries: current.entries.where((entry) => entry.id != id).toList(),
+    );
+    unawaited(_persistDays());
+    notifyListeners();
+  }
+
+  /// Replaces one saved entry in place (used by the agent when correcting a
+  /// food item's calorie count without changing its slot or other details).
+  void updateEntry(DateTime date, DietEntry entry) {
+    final current = day(date);
+    _days[keyFor(date)] = DietDay(
+      calorieGoal: current.calorieGoal,
+      waterGoalMl: current.waterGoalMl,
+      restGoalMinutes: current.restGoalMinutes,
+      entries: current.entries
+          .map((item) => item.id == entry.id ? entry : item)
+          .toList(),
     );
     unawaited(_persistDays());
     notifyListeners();
@@ -150,13 +334,37 @@ class DietState extends ChangeNotifier {
     int? restGoalMinutes,
   }) {
     final current = weekGoals(date);
-    _weekGoals[weekKey(date)] = current.copyWith(
+    final updated = current.copyWith(
       calorieGoal: calorieGoal,
       waterGoalMl: waterGoalMl,
       restGoalMinutes: restGoalMinutes,
     );
+    _weekGoals[weekKey(date)] = updated;
+    // Keep the daily view in step: every day of that week gets the same
+    // per-day target, while entries already logged on those days are kept.
+    final dailyCalories = (updated.calorieGoal / 7).round();
+    final dailyWater = (updated.waterGoalMl / 7).round();
+    final dailyRest = (updated.restGoalMinutes / 7).round();
+    for (final weekDate in weekDates(date)) {
+      final stored = day(weekDate);
+      _days[keyFor(weekDate)] = DietDay(
+        calorieGoal: dailyCalories,
+        waterGoalMl: dailyWater,
+        restGoalMinutes: dailyRest,
+        entries: stored.entries,
+      );
+    }
+    unawaited(_persistDays());
     unawaited(_persistWeekGoals());
     notifyListeners();
+  }
+
+  void _storeWeekFromDaily(DateTime date, DietDay day) {
+    _weekGoals[weekKey(date)] = DietWeekGoals(
+      calorieGoal: day.calorieGoal * 7,
+      waterGoalMl: day.waterGoalMl * 7,
+      restGoalMinutes: day.restGoalMinutes * 7,
+    );
   }
 
   /// Totals consumed across the whole week containing [date]. Every saved

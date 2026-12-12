@@ -1,4 +1,4 @@
-enum DietActivityType { food, water, rest }
+enum DietActivityType { food, water, rest, workout }
 
 /// Default daily targets shown before the user saves their own goals.
 const int kDefaultDailyCalorieGoal = 2000;
@@ -111,7 +111,15 @@ class DietEntry {
     this.quantityUnit,
     this.photoName,
     this.analysis,
+    this.sessionId,
+    this.startedAt,
+    this.endedAt,
     required this.createdAt,
+    this.isUserInput = false,
+    this.markedAs,
+    this.targetMuscle,
+    this.exercisesPerformed,
+    this.workoutDurationMinutes,
   });
 
   final String id;
@@ -129,7 +137,96 @@ class DietEntry {
   final String? quantityUnit;
   final String? photoName;
   final FoodAnalysis? analysis;
+
+  /// Unique id of the sleep/workout session this entry belongs to, when the
+  /// entry was created by automatic hourly slot population.
+  final String? sessionId;
+
+  /// Actual start of the session (for sleep/workout entries created from an
+  /// interval), or null for manually added entries.
+  final DateTime? startedAt;
+
+  /// Actual end of the session (for sleep/workout entries created from an
+  /// interval), or null for manually added entries.
+  final DateTime? endedAt;
+
   final DateTime createdAt;
+
+  /// True when this food entry was manually supplied by the user (not AI-generated).
+  /// Defaults to false for backward compatibility with existing records.
+  final bool isUserInput;
+
+  /// Optional user-provided source or description for what this entry is based on.
+  /// Exposed in Food as "Mark this Entry as"; blank values are not saved.
+  final String? markedAs;
+
+  /// Primary muscle group targeted by a completed workout.
+  final String? targetMuscle;
+
+  /// Exercises performed in a completed workout, in the order supplied.
+  final String? exercisesPerformed;
+
+  /// Total workout duration in minutes (not the number of hourly slots).
+  final int? workoutDurationMinutes;
+
+  /// Real duration of an interval-backed entry, when both timestamps exist.
+  Duration? get sessionDuration {
+    final start = startedAt;
+    final end = endedAt;
+    if (start == null || end == null || !end.isAfter(start)) return null;
+    return end.difference(start);
+  }
+
+  /// Whole minutes of [sessionDuration], or null for manual entries.
+  int? get sessionMinutes => sessionDuration?.inMinutes;
+
+  bool get belongsToSession => sessionId != null && sessionId!.isNotEmpty;
+
+  /// Copies this entry while keeping every unspecified field unchanged.
+  DietEntry copyWith({
+    String? id,
+    int? slotHour,
+    DietActivityType? type,
+    String? label,
+    String? detail,
+    int? calories,
+    int? waterMl,
+    int? sleepMinutes,
+    String? quantityUnit,
+    String? photoName,
+    FoodAnalysis? analysis,
+    String? sessionId,
+    DateTime? startedAt,
+    DateTime? endedAt,
+    DateTime? createdAt,
+    bool? isUserInput,
+    String? markedAs,
+    String? targetMuscle,
+    String? exercisesPerformed,
+    int? workoutDurationMinutes,
+  }) => DietEntry(
+    id: id ?? this.id,
+    slotHour: slotHour ?? this.slotHour,
+    type: type ?? this.type,
+    label: label ?? this.label,
+    detail: detail ?? this.detail,
+    calories: calories ?? this.calories,
+    waterMl: waterMl ?? this.waterMl,
+    sleepMinutes: sleepMinutes ?? this.sleepMinutes,
+    quantityUnit: quantityUnit ?? this.quantityUnit,
+    photoName: photoName ?? this.photoName,
+    analysis: analysis ?? this.analysis,
+    sessionId: sessionId ?? this.sessionId,
+    startedAt: startedAt ?? this.startedAt,
+    endedAt: endedAt ?? this.endedAt,
+    createdAt: createdAt ?? this.createdAt,
+    isUserInput: isUserInput ?? this.isUserInput,
+    markedAs: markedAs ?? this.markedAs,
+    targetMuscle: targetMuscle ?? this.targetMuscle,
+    exercisesPerformed: exercisesPerformed ?? this.exercisesPerformed,
+    workoutDurationMinutes:
+        workoutDurationMinutes ?? this.workoutDurationMinutes,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -143,7 +240,16 @@ class DietEntry {
     if (quantityUnit != null) 'quantityUnit': quantityUnit,
     if (photoName != null) 'photoName': photoName,
     if (analysis != null) 'analysis': analysis!.toJson(),
+    if (sessionId != null) 'sessionId': sessionId,
+    if (startedAt != null) 'startedAt': startedAt!.toIso8601String(),
+    if (endedAt != null) 'endedAt': endedAt!.toIso8601String(),
     'createdAt': createdAt.toIso8601String(),
+    'isUserInput': isUserInput,
+    if (markedAs != null) 'markedAs': markedAs,
+    if (targetMuscle != null) 'targetMuscle': targetMuscle,
+    if (exercisesPerformed != null) 'exercisesPerformed': exercisesPerformed,
+    if (workoutDurationMinutes != null)
+      'workoutDurationMinutes': workoutDurationMinutes,
   };
 
   factory DietEntry.fromJson(Map<String, dynamic> json) => DietEntry(
@@ -163,9 +269,17 @@ class DietEntry {
     analysis: (json['analysis'] as Map<String, dynamic>?) == null
         ? null
         : FoodAnalysis.fromJson(json['analysis'] as Map<String, dynamic>),
+    sessionId: json['sessionId'] as String?,
+    startedAt: DateTime.tryParse((json['startedAt'] as String?) ?? ''),
+    endedAt: DateTime.tryParse((json['endedAt'] as String?) ?? ''),
     createdAt:
         DateTime.tryParse((json['createdAt'] as String?) ?? '') ??
         DateTime.now(),
+    isUserInput: json['isUserInput'] as bool? ?? false,
+    markedAs: json['markedAs'] as String?,
+    targetMuscle: json['targetMuscle'] as String?,
+    exercisesPerformed: json['exercisesPerformed'] as String?,
+    workoutDurationMinutes: (json['workoutDurationMinutes'] as num?)?.toInt(),
   );
 }
 
@@ -226,6 +340,10 @@ class DietDay {
   List<DietEntry> entriesForSlot(int hour) =>
       entries.where((entry) => entry.slotHour == hour).toList();
 
+  /// Entries belonging to one sleep/workout session id.
+  List<DietEntry> entriesForSession(String sessionId) =>
+      entries.where((entry) => entry.sessionId == sessionId).toList();
+
   Map<String, dynamic> toJson() => {
     'calorieGoal': calorieGoal,
     'waterGoalMl': waterGoalMl,
@@ -256,6 +374,18 @@ String slotLabel(int hour) {
   final end = ((hour + 1) % 24).toString().padLeft(2, '0');
   return '$start:00 - $end:00';
 }
+
+/// Human-readable label for a diet activity type.
+///
+/// Exported data and agent-readable text list entries with this label instead
+/// of the raw enum name (e.g. `rest`), so no string code is shown under each
+/// entry.
+String dietActivityTypeLabel(DietActivityType type) => switch (type) {
+      DietActivityType.food => 'Food',
+      DietActivityType.water => 'Water',
+      DietActivityType.rest => 'Sleep',
+      DietActivityType.workout => 'Workout',
+    };
 
 /// Editable targets for one calendar week (Monday - Sunday).
 class DietWeekGoals {
@@ -384,5 +514,8 @@ class DietSummary {
       entries.where((item) => item.entry.type == DietActivityType.water).length;
   int get restCount =>
       entries.where((item) => item.entry.type == DietActivityType.rest).length;
+  int get workoutCount => entries
+      .where((item) => item.entry.type == DietActivityType.workout)
+      .length;
   int get daysGoalMet => days.where((day) => day.isGoalHalfMet).length;
 }

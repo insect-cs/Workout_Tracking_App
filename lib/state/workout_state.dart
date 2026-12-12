@@ -554,7 +554,8 @@ class WorkoutState extends ChangeNotifier {
       final mode = AiModeController.instance.mode;
       _generationMode = AiResult.modeToString(mode);
       _generationModelName = mode == AiMode.local
-          ? (LocalModelService.instance.recommendModel()?.label ?? 'Local Model')
+          ? (LocalModelService.instance.recommendModel()?.label ??
+                'Local Model')
           : 'Gemini';
       notifyListeners();
 
@@ -850,6 +851,44 @@ class WorkoutState extends ChangeNotifier {
   }
 
   List<WorkoutSessionLog> get exerciseLogs => List.unmodifiable(_exerciseLogs);
+
+  WorkoutSessionLog? findExerciseLog(String id) {
+    for (final log in _exerciseLogs) {
+      if (log.id == id) return log;
+    }
+    return null;
+  }
+
+  WorkoutSessionLog? findCompletedSession({
+    required DateTime start,
+    required DateTime end,
+  }) {
+    final seconds = end.difference(start).inSeconds;
+    for (final log in _exerciseLogs) {
+      if (log.timestamp == start && log.totalDurationSeconds == seconds) {
+        return log;
+      }
+    }
+    return null;
+  }
+
+  /// Records one completed workout session exactly once. A repeated session id
+  /// or an already recorded start/end interval is ignored, so the same
+  /// workout is never counted twice by performance grading.
+  Future<bool> addCompletedSession(WorkoutSessionLog log) async {
+    if (findExerciseLog(log.id) != null) return false;
+    if (findCompletedSession(
+          start: log.timestamp,
+          end: log.timestamp.add(Duration(seconds: log.totalDurationSeconds)),
+        ) !=
+        null) {
+      return false;
+    }
+    _exerciseLogs.insert(0, log);
+    await _persist();
+    notifyListeners();
+    return true;
+  }
 
   void addExerciseLog(WorkoutSessionLog log) {
     _exerciseLogs.insert(0, log);

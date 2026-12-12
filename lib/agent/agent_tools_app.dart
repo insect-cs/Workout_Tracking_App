@@ -2,6 +2,7 @@ import '../ai/ai_mode.dart';
 import '../models/diet_models.dart';
 import '../models/workout_models.dart';
 import '../services/kb_service.dart';
+import '../services/performance_grading_engine.dart';
 import '../state/diet_state.dart';
 import '../state/workout_state.dart';
 import 'agent_tool.dart';
@@ -42,10 +43,12 @@ class AppAgentTools {
   }) : _workouts = workouts ?? WorkoutState.instance,
        _diet = diet ?? DietState.instance,
        _kb = knowledgeBase ?? KnowledgeBase.instance {
-    final checker = connectivity?.isOnline ??
+    final checker =
+        connectivity?.isOnline ??
         httpClient?.isOnline ??
         ToolConnectivity().isOnline;
-    final network = httpClient ??
+    final network =
+        httpClient ??
         ToolHttpClient(
           connectivityCheck: checker,
           credentialLookup: (credentials ?? ToolCredentialStore()).lookup(),
@@ -147,9 +150,10 @@ class AppAgentTools {
     AgentTool(
       name: 'log_exercise_set',
       description:
-          'Log completed sets (reps and weight) into the Logger history, '
-          'creating a session or appending to an existing one. Use this for '
-          'sets actually performed; save_workout only saves a plan.',
+          'Log completed sets (reps, weight, per-set duration/work and rest '
+          'between sets) into Logger history, creating a session or appending '
+          'to an existing one. Use this for sets actually performed; '
+          'save_workout only saves a plan.',
       params: const [
         ToolParam(name: 'exercise', type: 'string'),
         ToolParam(name: 'sets', type: 'array<object>', required: false),
@@ -167,17 +171,99 @@ class AppAgentTools {
       run: (args) => _guard(() => _logExerciseSet(args)),
     ),
     AgentTool(
+      name: 'log_sleep',
+      description:
+          'Log a sleep/rest session from a start and end date-and-time. '
+          'Populates every hourly slot intersecting the interval with '
+          'Sleep/Rest entries linked to one session id; midnight crossings and '
+          'multiple dates are supported. Both timestamps are required; a '
+          'missing date or time is an error and must be asked for.',
+      params: const [
+        ToolParam(name: 'start', type: 'string'),
+        ToolParam(name: 'end', type: 'string'),
+        ToolParam(name: 'session_id', type: 'string', required: false),
+      ],
+      run: (args) => _guard(() => _logSleep(args)),
+    ),
+    AgentTool(
+      name: 'log_workout',
+      description:
+          'Log a completed workout from a name plus start and end '
+          'date-and-time. Populates every hourly slot intersecting the '
+          'interval with Workout entries linked to one session id, and records '
+          'the session once in Logger history; midnight crossings are '
+          'supported. Both timestamps are required; a missing date or time is '
+          'an error and must be asked for. Plans use save_workout instead.',
+      params: const [
+        ToolParam(name: 'name', type: 'string'),
+        ToolParam(name: 'start', type: 'string'),
+        ToolParam(name: 'end', type: 'string'),
+        ToolParam(name: 'target_muscle', type: 'string', required: false),
+        ToolParam(name: 'exercises_performed', type: 'string', required: false),
+        ToolParam(
+          name: 'workout_duration_minutes',
+          type: 'number',
+          required: false,
+        ),
+        ToolParam(name: 'session_id', type: 'string', required: false),
+      ],
+      run: (args) => _guard(() => _logWorkout(args)),
+    ),
+    AgentTool(
       name: 'add_food',
-      description: 'Add a food item to one of the hourly meal slots.',
+      description:
+          'Add a food item to one of the hourly meal slots. '
+          'Optionally include waterMl to record water (ml), isUserInput, and '
+          'marked_as for optional user-provided source/description text.',
       params: const [
         ToolParam(name: 'slot', type: 'number|string'),
         ToolParam(name: 'name', type: 'string'),
         ToolParam(name: 'quantity', type: 'string', required: false),
         ToolParam(name: 'unit', type: 'string', required: false),
         ToolParam(name: 'calories', type: 'number', required: false),
+        ToolParam(name: 'waterMl', type: 'number', required: false),
+        ToolParam(name: 'isUserInput', type: 'boolean', required: false),
+        ToolParam(name: 'marked_as', type: 'string', required: false),
         ToolParam(name: 'date', type: 'string', required: false),
       ],
       run: (args) => _guard(() => _addFood(args)),
+    ),
+    AgentTool(
+      name: 'add_water',
+      description:
+          'Add water (ml) as a water entry in one of the hourly water slots. '
+          'Water must use this tool (or the total-ml/start/end form), never '
+          'add_food: water never goes into a food or rest entry. '
+          'Alternatively pass a total ml plus start and end date-times; the '
+          'total is split equally between the start-time slot and the '
+          'end-time slot.',
+      params: const [
+        ToolParam(name: 'slot', type: 'number|string', required: false),
+        ToolParam(name: 'start', type: 'string', required: false),
+        ToolParam(name: 'end', type: 'string', required: false),
+        ToolParam(name: 'ml', type: 'number|string', required: false),
+        ToolParam(name: 'waterMl', type: 'number', required: false),
+        ToolParam(name: 'total_ml', type: 'number', required: false),
+        ToolParam(name: 'amount', type: 'number|string', required: false),
+        ToolParam(name: 'date', type: 'string', required: false),
+      ],
+      run: (args) => _guard(() => _addWater(args)),
+    ),
+    AgentTool(
+      name: 'set_food_calories',
+      description:
+          'Set the calorie count of a food item already saved in an '
+          'hourly slot. Use a calorie value returned by an external nutrition '
+          'tool, never a guessed number.',
+      params: const [
+        ToolParam(name: 'slot', type: 'number|string'),
+        ToolParam(name: 'name', type: 'string'),
+        ToolParam(name: 'calories', type: 'number'),
+        ToolParam(name: 'isUserInput', type: 'boolean', required: false),
+        ToolParam(name: 'marked_as', type: 'string', required: false),
+        ToolParam(name: 'date', type: 'string', required: false),
+      ],
+      run: (args) => _guard(() => _setFoodCalories(args)),
     ),
     AgentTool(
       name: 'move_food',
@@ -229,6 +315,18 @@ class AppAgentTools {
           'the top matches.',
       params: const [ToolParam(name: 'query', type: 'string')],
       run: (args) => _guard(() => _searchKnowledge(args)),
+    ),
+    AgentTool(
+      name: 'get_performance_grade',
+      description:
+          'Show weekly performance grades for exercise, diet calories, '
+          'diet water and sleep. Reads actual recorded data (unique completed '
+          'workout sessions, diet/water entries and rest entries) and applies '
+          'revised grading thresholds: 91-100% = A, 81-90% = B, 71-80% = C, '
+          '51-70% = D, 31-50% = E, 0-30% = F. Missing data is reported as '
+          'Not Recorded, never guessed.',
+      params: const [ToolParam(name: 'date', type: 'string', required: false)],
+      run: (args) => _guard(() => _getPerformanceGrade(args)),
     ),
   ];
 
@@ -299,7 +397,8 @@ class AppAgentTools {
   /// from [saveWorkout]: plans go to Saved Workouts, performed sets go to the
   /// logger history that feeds the progress graphs.
   Future<ToolResult> _logExerciseSet(Map<String, dynamic> args) async {
-    final exerciseValue = _arg(args, 'exercise') ??
+    final exerciseValue =
+        _arg(args, 'exercise') ??
         _arg(args, 'exercise_name') ??
         _arg(args, 'target_exercise');
     final exercise = _requiredString(
@@ -319,7 +418,9 @@ class AppAgentTools {
     final setValues = <Map<String, dynamic>>[];
     if (rawSets is List) {
       if (rawSets.isEmpty) {
-        throw const ToolArgumentException('sets must contain at least one set.');
+        throw const ToolArgumentException(
+          'sets must contain at least one set.',
+        );
       }
       if (rawSets.length > maxItemsPerCall) {
         throw const ToolArgumentException(
@@ -342,7 +443,9 @@ class AppAgentTools {
         _arg(args, 'set_count') ?? _arg(args, 'number_of_sets') ?? 1,
         'set_count',
       );
-      if (countValue == null || countValue < 1 || countValue > maxItemsPerCall) {
+      if (countValue == null ||
+          countValue < 1 ||
+          countValue > maxItemsPerCall) {
         throw const ToolArgumentException(
           'set_count must be between 1 and $maxItemsPerCall.',
         );
@@ -389,7 +492,10 @@ class AppAgentTools {
         ),
     ];
     final totalReps = newSets.fold<int>(0, (sum, set) => sum + set.reps);
-    final totalWeight = newSets.fold<double>(0.0, (sum, set) => sum + set.weight);
+    final totalWeight = newSets.fold<double>(
+      0.0,
+      (sum, set) => sum + set.weight,
+    );
     final duration = newSets.fold<int>(
       0,
       (sum, set) => sum + set.durationSeconds,
@@ -439,9 +545,8 @@ class AppAgentTools {
     int number,
     Map<String, dynamic> args,
   ) {
-    final repsRaw = values['reps'] ??
-        values['repetitions'] ??
-        _arg(args, 'reps');
+    final repsRaw =
+        values['reps'] ?? values['repetitions'] ?? _arg(args, 'reps');
     final reps = _coerceNumber(repsRaw, 'reps');
     if (reps == null) {
       throw ToolArgumentException('Missing reps for set $number.');
@@ -449,26 +554,30 @@ class AppAgentTools {
     if (reps < 0 || reps > 1000) {
       throw const ToolArgumentException('reps must be between 0 and 1000.');
     }
-    final weight = _boundedNumber(
-      values['weight_kg'] ??
-          values['weight'] ??
-          _arg(args, 'weight_kg'),
-      'weight_kg',
-      min: 0,
-      max: 1000,
-    ) ?? 0;
-    final duration = _boundedNumber(
-      values['duration_seconds'] ?? _arg(args, 'duration_seconds'),
-      'duration_seconds',
-      min: 0,
-      max: 14400,
-    ) ?? 0;
-    final rest = _boundedNumber(
-      values['rest_seconds'] ?? _arg(args, 'rest_seconds'),
-      'rest_seconds',
-      min: 0,
-      max: 3600,
-    ) ?? 0;
+    final weight =
+        _boundedNumber(
+          values['weight_kg'] ?? values['weight'] ?? _arg(args, 'weight_kg'),
+          'weight_kg',
+          min: 0,
+          max: 1000,
+        ) ??
+        0;
+    final duration =
+        _boundedNumber(
+          values['duration_seconds'] ?? _arg(args, 'duration_seconds'),
+          'duration_seconds',
+          min: 0,
+          max: 14400,
+        ) ??
+        0;
+    final rest =
+        _boundedNumber(
+          values['rest_seconds'] ?? _arg(args, 'rest_seconds'),
+          'rest_seconds',
+          min: 0,
+          max: 3600,
+        ) ??
+        0;
     final setNumber = _boundedNumber(
       values['set_number'] ?? values['number'],
       'set_number',
@@ -628,24 +737,203 @@ class AppAgentTools {
     final quantity = _optionalString(args, 'quantity', max: 40);
     final unit = _normalizeUnit(_optionalString(args, 'unit', max: 16));
     final calories = _optionalInt(args, 'calories', min: 0, max: 5000) ?? 0;
+    final rawWaterMl = _optionalInt(args, 'waterMl', min: 0, max: 100000);
+    final waterMl = rawWaterMl ?? 0;
+    final markedAs =
+        _optionalString(args, 'marked_as', max: 500) ??
+        _optionalString(args, 'mark_this_entry_as', max: 500);
+    final requestedIsUserInput = _optionalBool(
+      args,
+      'isUserInput',
+      min: 0,
+      max: 1,
+    );
+    final isUserInput = requestedIsUserInput ?? markedAs != null;
 
     final detailParts = <String>[
       if (quantity != null) '$quantity${unit == null ? '' : ' $unit'}',
     ];
+    final isWater = waterMl > 0;
     final entry = DietEntry(
       id: _newFoodId(),
       slotHour: slot,
-      type: DietActivityType.food,
+      type: isWater ? DietActivityType.water : DietActivityType.food,
       label: name,
       detail: detailParts.isEmpty ? 'Added by AI Agent' : detailParts.join(' '),
       calories: calories,
+      waterMl: waterMl,
       quantityUnit: unit,
       createdAt: DateTime.now(),
+      isUserInput: isUserInput,
+      markedAs: markedAs,
     );
     _diet.addEntry(date, entry);
+    final amount = isWater ? '$waterMl ml water' : '$calories kcal';
     return ToolResult.success(
-      'Added "$name" ($calories kcal) to ${slotLabel(slot)} on '
+      'Added "$name" ($amount) to ${slotLabel(slot)} on '
       '${_dateKey(date)}.',
+    );
+  }
+
+  // -------------------------------------------------------------------
+  // Water tools
+  // -------------------------------------------------------------------
+
+  /// Reads the water amount in ml from `ml`, `waterMl`, `total_ml` or
+  /// `amount`. The first present key wins.
+  int _requiredMl(Map<String, dynamic> args) {
+    for (final key in const ['ml', 'waterMl', 'total_ml', 'amount']) {
+      if (args.containsKey(key) && args[key] != null) {
+        final value = _optionalInt(args, key, min: 1, max: 100000);
+        if (value == null) {
+          throw ToolArgumentException(
+            '"$key" must be an integer ml value.',
+          );
+        }
+        return value;
+      }
+    }
+    throw const ToolArgumentException('Missing "ml" (water amount in ml).');
+  }
+
+  /// Builds one water entry (type water) in the hourly slot [slotHour] of
+  /// [date]. Water never becomes a food or rest entry.
+  DietEntry _waterEntry(DateTime date, int slotHour, int ml) {
+    return DietEntry(
+      id: _newFoodId(),
+      slotHour: slotHour,
+      type: DietActivityType.water,
+      label: 'Water',
+      detail: '$ml ml',
+      waterMl: ml,
+      createdAt: DateTime(
+        date.year,
+        date.month,
+        date.day,
+        slotHour,
+      ),
+    );
+  }
+
+  /// Adds water as a water entry in one slot, or splits a total ml equally
+  /// between the start-time slot and the end-time slot.
+  Future<ToolResult> _addWater(Map<String, dynamic> args) async {
+    final date = _resolveDate(_arg(args, 'date'));
+    final ml = _requiredMl(args);
+    final rawSlot = _arg(args, 'slot');
+    final slot = rawSlot == null ? null : resolveSlot(rawSlot, field: 'slot');
+
+    // (date, slotHour, ml) targets to create.
+    final targets = <({DateTime date, int slotHour, int ml})>[];
+
+    if (slot != null) {
+      targets.add((date: date, slotHour: slot, ml: ml));
+    } else {
+      final startRaw = _arg(args, 'start');
+      final endRaw = _arg(args, 'end');
+      if (startRaw == null && endRaw == null) {
+        throw const ToolArgumentException(
+          'Missing "ml", or a "slot", or "start" and "end".',
+        );
+      }
+      if (startRaw == null || endRaw == null) {
+        throw const ToolArgumentException(
+          'start and end are both required together.',
+        );
+      }
+      final start = _parseTimestamp(startRaw, 'start');
+      final end = _parseTimestamp(endRaw, 'end');
+      if (!end.isAfter(start)) {
+        throw const ToolArgumentException('"end" must be after "start".');
+      }
+
+      final startSlot = start.hour;
+      final endSlot = end.hour;
+      final slotHours = startSlot == endSlot
+          ? <int>[startSlot]
+          : <int>[startSlot, endSlot];
+      // Split the total equally between the start-time and end-time slots;
+      // an odd total keeps the extra ml in the first (start) slot.
+      final amounts = <int>[];
+      if (slotHours.length == 1) {
+        amounts.add(ml);
+      } else {
+        final first = (ml + 1) ~/ 2;
+        amounts.add(first);
+        amounts.add(ml - first);
+      }
+      for (var i = 0; i < slotHours.length; i++) {
+        final slotHour = slotHours[i];
+        // A slot after midnight (end.hour < start.hour) belongs to the
+        // end date; otherwise the start date is used.
+        final entryDate = slotHour >= start.hour
+            ? DateTime(start.year, start.month, start.day)
+            : DateTime(end.year, end.month, end.day);
+        targets.add((date: entryDate, slotHour: slotHour, ml: amounts[i]));
+      }
+    }
+
+    final buffer = StringBuffer('Added $ml ml water:');
+    final dataEntries = <Map<String, dynamic>>[];
+    for (final target in targets) {
+      final entry = _waterEntry(target.date, target.slotHour, target.ml);
+      _diet.addEntry(target.date, entry);
+      buffer.writeln(
+        '  ${slotLabel(target.slotHour)}: ${target.ml} ml water',
+      );
+      dataEntries.add({
+        'slot_hour': target.slotHour,
+        'ml': target.ml,
+      });
+    }
+
+    return ToolResult.success(
+      buffer.toString(),
+      data: {
+        'total_ml': ml,
+        'split_between_slots': targets.length > 1,
+        'entries': dataEntries,
+      },
+    );
+  }
+
+  Future<ToolResult> _setFoodCalories(Map<String, dynamic> args) async {
+    final slot = resolveSlot(_arg(args, 'slot'), field: 'slot');
+    final name = _requiredString(args, 'name', max: 80);
+    final rawDate = _arg(args, 'date');
+    final calories = _optionalInt(args, 'calories', min: 0, max: 5000);
+    if (calories == null) {
+      throw const ToolArgumentException('Missing calories (kcal) value.');
+    }
+    final resolvedDate = rawDate == null ? null : _resolveDate(rawDate);
+    final found = _findFoodEntry(date: resolvedDate, slot: slot, name: name);
+    final entry = found.entry;
+    final markedAs =
+        _optionalString(args, 'marked_as', max: 500) ??
+        _optionalString(args, 'mark_this_entry_as', max: 500);
+    final requestedIsUserInput = _optionalBool(
+      args,
+      'isUserInput',
+      min: 0,
+      max: 1,
+    );
+    final isUserInput =
+        requestedIsUserInput ?? (markedAs != null ? true : entry.isUserInput);
+    final updated = entry.copyWith(
+      calories: calories,
+      isUserInput: isUserInput,
+      markedAs: markedAs ?? entry.markedAs,
+    );
+    _diet.updateEntry(found.date, updated);
+    return ToolResult.success(
+      'Set "$name" in ${slotLabel(slot)} on ${_dateKey(found.date)} '
+      'to $calories kcal.',
+      data: {
+        'entryId': entry.id,
+        'slotHour': slot,
+        'calories': calories,
+        'date': _dateKey(found.date),
+      },
     );
   }
 
@@ -661,19 +949,10 @@ class AppAgentTools {
     }
 
     final entry = _singleFoodMatch(date, fromSlot, name);
-    final moved = DietEntry(
+    final moved = entry.copyWith(
       id: _newFoodId(),
       slotHour: toSlot,
-      type: entry.type,
-      label: entry.label,
-      detail: entry.detail,
-      calories: entry.calories,
-      waterMl: entry.waterMl,
-      sleepMinutes: entry.sleepMinutes,
-      quantityUnit: entry.quantityUnit,
-      photoName: entry.photoName,
-      analysis: entry.analysis,
-      createdAt: entry.createdAt,
+      isUserInput: entry.isUserInput,
     );
     _diet.addEntry(date, moved);
     _diet.removeEntry(date, entry.id);
@@ -752,6 +1031,311 @@ class AppAgentTools {
     return matches.single;
   }
 
+  /// Finds a food entry by name and slot.
+  ///
+  /// When [date] is provided, only that day is searched. When omitted, all
+  /// stored days are searched so an entry can be updated without re-specifying
+  /// its original date. Returns the matching entry together with the day it
+  /// was found on.
+  ({DateTime date, DietEntry entry}) _findFoodEntry({
+    DateTime? date,
+    required int slot,
+    required String name,
+  }) {
+    final candidates = date == null
+        ? _diet.daySnapshots.map((s) => s.date).toList()
+        : <DateTime>[date];
+    for (final d in candidates) {
+      try {
+        return (date: d, entry: _singleFoodMatch(d, slot, name));
+      } on ToolArgumentException {
+        continue;
+      }
+    }
+    throw ToolArgumentException(
+      'No food named "$name" in ${slotLabel(slot)} found on any day.',
+    );
+  }
+
+  // -------------------------------------------------------------------
+  // Sleep / workout interval tools
+  // -------------------------------------------------------------------
+
+  /// Parses a required session timestamp like `2026-01-05T22:30` or
+  /// `2026-01-05 22:30`. A date and a time are both mandatory: a missing time
+  /// must be requested from the user instead of being silently treated as
+  /// midnight.
+  DateTime _parseTimestamp(Object? raw, String field) {
+    if (raw == null) {
+      throw ToolArgumentException(
+        'Missing "$field" date and time (e.g. 2026-01-05T22:30).',
+      );
+    }
+    final text = raw.toString().trim();
+    if (text.isEmpty) {
+      throw ToolArgumentException(
+        'Missing "$field" date and time (e.g. 2026-01-05T22:30).',
+      );
+    }
+
+    final match = RegExp(
+      r'^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?'
+      r'(?:\.\d+)?$',
+    ).firstMatch(text);
+    if (match != null) {
+      final year = int.parse(match.group(1)!);
+      final month = int.parse(match.group(2)!);
+      final day = int.parse(match.group(3)!);
+      final hour = int.parse(match.group(4)!);
+      final minute = int.parse(match.group(5)!);
+      final second = match.group(6) == null ? 0 : int.parse(match.group(6)!);
+      final parsed = DateTime(year, month, day, hour, minute, second);
+      if (parsed.year != year ||
+          parsed.month != month ||
+          parsed.day != day ||
+          parsed.hour != hour ||
+          parsed.minute != minute ||
+          parsed.second != second) {
+        throw ToolArgumentException('Invalid $field "$text".');
+      }
+      return parsed;
+    }
+
+    // Reject date-only input before DateTime.tryParse treats it as midnight.
+    if (!RegExp(r'[T ]\d{1,2}:\d{2}').hasMatch(text)) {
+      throw ToolArgumentException(
+        'Invalid $field "$text": include both a date and a time, '
+        'e.g. 2026-01-05T22:30.',
+      );
+    }
+    final parsed = DateTime.tryParse(text);
+    if (parsed == null) {
+      throw ToolArgumentException(
+        'Invalid $field "$text": expected a timestamp like 2026-01-05T22:30.',
+      );
+    }
+    return parsed.toLocal();
+  }
+
+  /// Reads `start`, `start_at`, `start_timestamp`, or a separate
+  /// `start_date` + `start_time` pair. The same aliases apply to `end` and to
+  /// the sleep/workout-specific prefixes local models tend to emit.
+  Object? _timestampArg(Map<String, dynamic> args, String prefix) {
+    final direct =
+        _arg(args, prefix) ??
+        _arg(args, '${prefix}_at') ??
+        _arg(args, '${prefix}_timestamp');
+    if (direct != null) return direct;
+
+    final rawDate = _arg(args, '${prefix}_date');
+    final rawTime = _arg(args, '${prefix}_time');
+    if (rawDate == null || rawTime == null) return null;
+
+    final dateText = rawDate.toString().trim();
+    final date = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(dateText)
+        ? dateText
+        : _dateKey(_resolveDate(rawDate));
+    return '$date ${rawTime.toString().trim()}';
+  }
+
+  Object? _sessionStartArg(Map<String, dynamic> args, String prefix) =>
+      _timestampArg(args, 'start') ??
+      _timestampArg(args, '${prefix}_start') ??
+      _timestampArg(args, '${prefix}Start');
+
+  Object? _sessionEndArg(Map<String, dynamic> args, String prefix) =>
+      _timestampArg(args, 'end') ??
+      _timestampArg(args, '${prefix}_end') ??
+      _timestampArg(args, '${prefix}End');
+
+  /// All diet entries linked to [sessionId], if any.
+  List<DietEntry> _entriesWithSessionId(String sessionId) =>
+      _diet.entriesForSession(sessionId);
+
+  static String _newSessionId(String prefix) =>
+      '$prefix-agent-${DateTime.now().microsecondsSinceEpoch}';
+
+  String _intervalText(DateTime start, DateTime end) =>
+      '${_timestampText(start)} - ${_timestampText(end)}';
+
+  /// Finds an existing session by supplied id or by the exact same activity
+  /// type + start/end timestamps. This prevents duplicates even when the agent
+  /// does not re-supply the generated session id.
+  String? _existingSessionId({
+    required String? requestedId,
+    required DietActivityType type,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    if (requestedId != null) {
+      final existing = _entriesWithSessionId(requestedId);
+      if (existing.isNotEmpty) {
+        return existing.first.sessionId ?? requestedId;
+      }
+    }
+    final matching = _diet.findSessionEntry(type: type, start: start, end: end);
+    return matching?.sessionId;
+  }
+
+  /// Logs a sleep/rest session: start and end timestamps are required; the
+  /// interval is split across the hourly slots it intersects.
+  Future<ToolResult> _logSleep(Map<String, dynamic> args) async {
+    final start = _parseTimestamp(_sessionStartArg(args, 'sleep'), 'start');
+    final end = _parseTimestamp(_sessionEndArg(args, 'sleep'), 'end');
+    if (!end.isAfter(start)) {
+      throw const ToolArgumentException('"end" must be after "start".');
+    }
+
+    final requestedId = _optionalString(args, 'session_id', max: 120);
+    final existingId = _existingSessionId(
+      requestedId: requestedId,
+      type: DietActivityType.rest,
+      start: start,
+      end: end,
+    );
+    if (existingId != null) {
+      return ToolResult.success(
+        'Sleep session "$existingId" is already logged; no duplicates created.',
+        data: {'session_id': existingId, 'already_logged': true},
+      );
+    }
+
+    final sessionId = requestedId ?? _newSessionId('sleep');
+    final entries = DietState.allocateHourlySessionEntries(
+      sessionId: sessionId,
+      start: start,
+      end: end,
+      type: DietActivityType.rest,
+      label: 'Sleep',
+      detail: _intervalText(start, end),
+    );
+    await _diet.addSessionEntries(entries);
+
+    final totalMinutes = entries.fold<int>(
+      0,
+      (sum, entry) => sum + entry.sleepMinutes,
+    );
+    return ToolResult.success(
+      'Logged sleep session "$sessionId" across ${entries.length} hourly '
+      'slots ($totalMinutes min total).',
+      data: {
+        'session_id': sessionId,
+        'slot_hours': entries.map((entry) => entry.slotHour).toList(),
+        'slot_days': entries
+            .map((entry) => _dateKey(entry.createdAt))
+            .toSet()
+            .toList(),
+        'total_sleep_minutes': totalMinutes,
+        'duration_minutes': end.difference(start).inMinutes,
+      },
+    );
+  }
+
+  /// Logs a workout session: name plus start/end timestamps are required.
+  /// Every hourly slot intersecting the interval gets a Workout entry linked
+  /// to one session id, and the completed session is recorded once in Logger
+  /// history. Saved plans (`save_workout`) are a separate list and are never
+  /// treated as completed workouts.
+  Future<ToolResult> _logWorkout(Map<String, dynamic> args) async {
+    final nameValue =
+        _arg(args, 'name') ?? _arg(args, 'workout_name') ?? _arg(args, 'title');
+    final name = _requiredString(
+      <String, dynamic>{'name': nameValue},
+      'name',
+      max: 80,
+    );
+    final rawEnd = _sessionEndArg(args, 'workout');
+    final explicitDurationMinutes =
+        _optionalInt(args, 'workout_duration_minutes', min: 1, max: 1440 * 7) ??
+        _optionalInt(args, 'workout_duration', min: 1, max: 1440 * 7) ??
+        _optionalInt(args, 'duration_minutes', min: 1, max: 1440 * 7);
+    final start = _parseTimestamp(_sessionStartArg(args, 'workout'), 'start');
+    final end = rawEnd != null
+        ? _parseTimestamp(rawEnd, 'end')
+        : explicitDurationMinutes != null
+        ? start.add(Duration(minutes: explicitDurationMinutes))
+        : _parseTimestamp(rawEnd, 'end');
+    if (!end.isAfter(start)) {
+      throw const ToolArgumentException('"end" must be after "start".');
+    }
+
+    final targetMuscle =
+        _optionalString(args, 'target_muscle', max: 120) ??
+        _optionalString(args, 'muscle', max: 120);
+    final exercisesPerformed =
+        _optionalString(args, 'exercises_performed', max: 1000) ??
+        _optionalString(args, 'exercises', max: 1000);
+    final inferredDurationMinutes = (end.difference(start).inSeconds / 60)
+        .round();
+    final workoutDurationMinutes =
+        explicitDurationMinutes ??
+        (inferredDurationMinutes <= 0 ? 1 : inferredDurationMinutes);
+
+    final requestedId = _optionalString(args, 'session_id', max: 120);
+    final existingId = _existingSessionId(
+      requestedId: requestedId,
+      type: DietActivityType.workout,
+      start: start,
+      end: end,
+    );
+    if (existingId != null) {
+      return ToolResult.success(
+        'Workout session "$existingId" is already logged; no duplicates '
+        'created.',
+        data: {'session_id': existingId, 'already_logged': true},
+      );
+    }
+
+    final sessionId = requestedId ?? _newSessionId('workout');
+    final durationSeconds = end.difference(start).inSeconds;
+    final log = WorkoutSessionLog(
+      id: sessionId,
+      exerciseName: name,
+      category: targetMuscle ?? _exerciseCategory(name),
+      timestamp: start,
+      totalDurationSeconds: durationSeconds,
+      sets: const <ExerciseSetLog>[],
+      notes: 'Logged from AI agent diet planner',
+    );
+    final loggerCreated = await _workouts.addCompletedSession(log);
+
+    final entries = DietState.allocateHourlySessionEntries(
+      sessionId: sessionId,
+      start: start,
+      end: end,
+      type: DietActivityType.workout,
+      label: name,
+      detail:
+          'Target muscle: ${targetMuscle ?? 'Not recorded'}\n'
+          'Exercises performed: ${exercisesPerformed ?? 'Not recorded'}\n'
+          'Workout duration: $workoutDurationMinutes min\n'
+          '${_intervalText(start, end)}',
+      targetMuscle: targetMuscle,
+      exercisesPerformed: exercisesPerformed,
+      workoutDurationMinutes: workoutDurationMinutes,
+    );
+    await _diet.addSessionEntries(entries);
+
+    return ToolResult.success(
+      'Logged workout "$name" across ${entries.length} hourly slots and '
+      'recorded one Logger session ($durationSeconds seconds).',
+      data: {
+        'session_id': sessionId,
+        'slot_hours': entries.map((entry) => entry.slotHour).toList(),
+        'slot_days': entries
+            .map((entry) => _dateKey(entry.createdAt))
+            .toSet()
+            .toList(),
+        'total_duration_seconds': durationSeconds,
+        'duration_minutes': end.difference(start).inMinutes,
+        'target_muscle': targetMuscle,
+        'exercises_performed': exercisesPerformed,
+        'workout_duration_minutes': workoutDurationMinutes,
+        'logger_created': loggerCreated,
+      },
+    );
+  }
+
   // -------------------------------------------------------------------
   // Day log / knowledge
   // -------------------------------------------------------------------
@@ -778,11 +1362,23 @@ class AppAgentTools {
     } else {
       buffer.writeln('Diet entries (${entries.length}):');
       for (final entry in entries.take(maxItemsPerCall)) {
+        final workoutDetails = entry.type == DietActivityType.workout
+            ? <String>[
+                if (entry.targetMuscle != null)
+                  'target muscle ${_clip(entry.targetMuscle!, 60)}',
+                if (entry.exercisesPerformed != null)
+                  'exercises ${_clip(entry.exercisesPerformed!, 160)}',
+                if (entry.workoutDurationMinutes != null)
+                  'duration ${entry.workoutDurationMinutes} min',
+              ].join(', ')
+            : '';
         buffer.writeln(
-          '- ${slotLabel(entry.slotHour)} | ${entry.type.name} | '
+          '- ${slotLabel(entry.slotHour)} | '
+          '${dietActivityTypeLabel(entry.type)} | '
           '${_clip(entry.label, 60)} | ${entry.calories} kcal'
           '${entry.waterMl > 0 ? ' | ${entry.waterMl} ml' : ''}'
-          '${entry.sleepMinutes > 0 ? ' | ${entry.sleepMinutes} min rest' : ''}',
+          '${entry.sleepMinutes > 0 ? ' | ${entry.sleepMinutes} min rest' : ''}'
+          '${workoutDetails.isEmpty ? '' : ' | $workoutDetails'}',
         );
       }
       if (entries.length > maxItemsPerCall) {
@@ -806,6 +1402,43 @@ class AppAgentTools {
     }
 
     return ToolResult.success(buffer.toString().trimRight());
+  }
+
+  Future<ToolResult> _getPerformanceGrade(Map<String, dynamic> args) async {
+    final date = _resolveDate(_arg(args, 'date'));
+    final report = PerformanceGradingEngine().evaluate(date: date);
+
+    final buffer = StringBuffer()
+      ..writeln('Performance grade for ${_dateKey(date)}:');
+    for (final scope in report.scopes) {
+      buffer.writeln('${scope.scope.name.toUpperCase()}:');
+      for (final metric in scope.metrics) {
+        final pct = metric.achievementPercent == null
+            ? ''
+            : ' (${metric.achievementPercent!.toStringAsFixed(0)}%)';
+        buffer.writeln('  ${metric.metric.name}: ${metric.grade}$pct');
+      }
+    }
+    return ToolResult.success(
+      buffer.toString().trimRight(),
+      data: {
+        'date': _dateKey(date),
+        'scopes': report.scopes.map((scope) {
+          return {
+            'scope': scope.scope.name,
+            'metrics': scope.metrics
+                .map(
+                  (m) => {
+                    'metric': m.metric.name,
+                    'grade': m.grade,
+                    'achievementPercent': m.achievementPercent,
+                  },
+                )
+                .toList(),
+          };
+        }).toList(),
+      },
+    );
   }
 
   Future<ToolResult> _searchKnowledge(Map<String, dynamic> args) async {
@@ -1004,6 +1637,22 @@ class AppAgentTools {
     return value.toDouble();
   }
 
+  bool? _optionalBool(
+    Map<String, dynamic> args,
+    String key, {
+    required int min,
+    required int max,
+  }) {
+    final value = _arg(args, key);
+    if (value == null) return null;
+    if (value is bool) return value;
+    // Handle string "true"/"false" from model output.
+    final text = value.toString().trim().toLowerCase();
+    if (text == 'true') return true;
+    if (text == 'false') return false;
+    return null;
+  }
+
   num? _coerceNumber(Object? raw, String key) {
     if (raw == null) return null;
     if (raw is num) return raw;
@@ -1066,4 +1715,13 @@ class AppAgentTools {
 
   static String _clip(String text, int max) =>
       text.length <= max ? text : '${text.substring(0, max - 1)}…';
+}
+
+/// Formats a date as `YYYY-MM-DD HH:mm` for interval text in tool results.
+String _timestampText(DateTime date) {
+  final month = date.month.toString().padLeft(2, '0');
+  final day = date.day.toString().padLeft(2, '0');
+  final hour = date.hour.toString().padLeft(2, '0');
+  final minute = date.minute.toString().padLeft(2, '0');
+  return '${date.year}-$month-$day $hour:$minute';
 }

@@ -16,6 +16,7 @@ import 'package:video_player/video_player.dart';
 import 'package:camera/camera.dart';
 
 import '../models/pose_history_models.dart';
+import '../services/camera_orientation.dart';
 import '../services/live_exercise_classifier.dart';
 import '../services/live_pose_stability.dart';
 import '../services/live_tracking_history_service.dart';
@@ -47,6 +48,7 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
 
   File? _selectedMediaFile;
   Uint8List? _selectedMediaBytes;
+  double? _selectedMediaAspectRatio;
   bool _isVideo = false;
   VideoPlayerController? _videoPlayerController;
 
@@ -79,9 +81,9 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
   Timer? _frameWatchdogTimer;
   String? _liveDetectionStatus;
 
-  /// Rotation applied to stored landmarks to match the landscape replay video.
-  /// Android uses 270°; other platforms stay at 0°. The 2D overlay is rotated
-  /// into the same display space before it is painted.
+  /// Additional rotation applied to stored landmarks before painting.
+  /// CameraPreview and MoveNet already share the upright source coordinate
+  /// space on current sessions; legacy replay sessions carry their own value.
   int _liveStreamRotationDegrees = 0;
 
   /// Orbit angles for the separate 3D skeleton viewport. Keeping these in the
@@ -552,9 +554,12 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
       if (!mounted) return;
+      final aspectRatio = await _measureImageAspectRatio(bytes);
+      if (!mounted) return;
       setState(() {
         _selectedMediaFile = kIsWeb ? null : File(picked.path);
         _selectedMediaBytes = bytes;
+        _selectedMediaAspectRatio = aspectRatio;
         _isVideo = false;
         _analysisResult = null;
         _error = null;
@@ -562,6 +567,21 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
       await _analyzeCurrentMedia();
     } catch (e) {
       if (mounted) setState(() => _error = 'Error picking image: $e');
+    }
+  }
+
+  Future<double?> _measureImageAspectRatio(Uint8List bytes) async {
+    try {
+      final codec = await dart_ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final width = frame.image.width;
+      final height = frame.image.height;
+      frame.image.dispose();
+      codec.dispose();
+      if (width <= 0 || height <= 0) return null;
+      return width / height;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -628,6 +648,7 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
             ? null
             : File(picked.path);
         _selectedMediaBytes = null;
+        _selectedMediaAspectRatio = null;
         _isVideo = true;
         _videoPlayerController = controller;
         _videoEnded = false;
@@ -712,9 +733,12 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
       if (picked == null) return;
       final bytes = await picked.readAsBytes();
       if (!mounted) return;
+      final aspectRatio = await _measureImageAspectRatio(bytes);
+      if (!mounted) return;
       setState(() {
         _selectedMediaFile = kIsWeb ? null : File(picked.path);
         _selectedMediaBytes = bytes;
+        _selectedMediaAspectRatio = aspectRatio;
         _isVideo = false;
         _analysisResult = null;
         _error = null;
@@ -803,23 +827,13 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
         await controller.setFlashMode(FlashMode.off);
       }
 
-      // Keep the original 270° landscape stream: preview, MP4 and MoveNet all
-      // agree on that orientation, and replay already stores it. The vertical
-      // stretch came from wrapping CameraPreview in a second aspect-ratio box;
-      // the preview now owns its own size and the overlay is drawn inside it.
-      if (!kIsWeb && Platform.isAndroid) {
-        try {
-          await controller.lockCaptureOrientation(
-            DeviceOrientation.landscapeLeft,
-          );
-          _liveStreamRotationDegrees = 270;
-        } catch (e) {
-          debugPrint('Could not lock camera 270-degree orientation: $e');
-          _liveStreamRotationDegrees = 0;
-        }
-      } else {
-        _liveStreamRotationDegrees = 0;
-      }
+      // Do not force landscapeLeft. CameraPreview applies preview rotation
+      // itself, and CameraX's ImageAnalysis rotation metadata is accounted for
+      // before MoveNet receives pixels. Keep overlay coordinates in the same
+      // upright source frame CameraPreview renders. Sensor orientation, actual
+      // frame target rotation, device orientation, and rear/front convention
+      // are tracked separately; no hard-coded landscape transform is applied.
+      _liveStreamRotationDegrees = 0;
 
       if (!mounted) {
         unawaited(_releaseCamera(controller));
@@ -843,6 +857,7 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
         _isVideo = false;
         _selectedMediaFile = null;
         _selectedMediaBytes = null;
+        _selectedMediaAspectRatio = null;
         _activeCameraName = _displayCameraName(camera);
         _mirrorLiveCamera = camera.lensDirection == CameraLensDirection.front;
         _liveKeypoints = const [];
@@ -856,7 +871,7 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
         _liveFeedback = 'Stand in frame and start exercising';
       });
 
-      if (Platform.isAndroid) {
+      if (!kIsWeb && Platform.isAndroid) {
         // camera_android_camerax unbinds ImageAnalysis when a plain recording
         // starts. Passing the stream callback to the recording keeps the same
         // frames feeding both the MP4 and MoveNet on hardware level < 3.
@@ -1184,10 +1199,34 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
       _isVideo = false;
       _selectedMediaFile = null;
       _selectedMediaBytes = null;
+      _selectedMediaAspectRatio = null;
       _analysisResult = null;
       // Keep the last keypoints and camera name so the explicit Save button
       // can still snapshot them after tracking has stopped.
     });
+  }
+
+  int _frameRotationDegrees(
+    CameraController controller,
+    CameraDescription camera,
+  ) {
+    final value = controller.value;
+    // Match CameraPreview's applicable orientation. CameraX reports the
+    // rotation that makes each raw analysis frame match this target.
+    final targetOrientation = value.isRecordingVideo
+        ? (value.recordingOrientation ??
+              value.lockedCaptureOrientation ??
+              value.deviceOrientation)
+        : (value.previewPauseOrientation ??
+              value.lockedCaptureOrientation ??
+              value.deviceOrientation);
+    return cameraFrameRotationDegrees(
+      sensorOrientationDegrees: camera.sensorOrientation,
+      targetRotationDegrees: deviceOrientationToTargetRotationDegrees(
+        targetOrientation,
+      ),
+      isFrontFacing: camera.lensDirection != CameraLensDirection.back,
+    );
   }
 
   Future<void> _processLiveFrame(CameraImage image) async {
@@ -1214,6 +1253,9 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
               image,
               camera: camera,
               mirrorX: _mirrorLiveCamera,
+              frameRotationDegrees: !kIsWeb && Platform.isAndroid
+                  ? _frameRotationDegrees(controller, camera)
+                  : null,
             );
 
       if (!mounted) return;
@@ -1224,27 +1266,41 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
         final moveNetDetail = kIsWeb
             ? null
             : PoseAnalysisService.lastMoveNetDiagnostics;
-        setState(() {
-          // A missed frame must never leave the previous skeleton on screen or
-          // keep a counter armed: both are the classic "landmarks generate
-          // activity by themselves" symptom.
-          _poseStabilityGate.reset();
-          _exerciseClassifier.disarm();
-          _liveKeypoints = const [];
-          if (detail != null) {
-            _liveDetectionStatus = 'Detection issue: $detail';
-            _liveFeedback = 'Pose detection could not read this camera frame';
-          } else if (moveNetDetail != null) {
-            // A silent empty result is now distinguishable from a camera
-            // transport failure without needing logcat on the device.
-            _liveDetectionStatus =
-                'MoveNet: $moveNetDetail · $_liveFrameCount frames';
-            _liveFeedback = 'No person detected - adjust position or lighting';
-          } else {
-            _liveDetectionStatus = null;
-            _liveFeedback = 'No person detected - step back into frame';
-          }
-        });
+        // A missed frame must never leave the previous skeleton on screen or
+        // keep a counter armed: both are the classic "landmarks generate
+        // activity by themselves" symptom. Internal resets are separate from
+        // rendered rebuilds; repeated empty frames with unchanged text do not
+        // need to rebuild CameraPreview.
+        _poseStabilityGate.reset();
+        _exerciseClassifier.disarm();
+
+        final String? nextDetectionStatus;
+        final String nextFeedback;
+        if (detail != null) {
+          nextDetectionStatus = 'Detection issue: $detail';
+          nextFeedback = 'Pose detection could not read this camera frame';
+        } else if (moveNetDetail != null) {
+          // A silent empty result is distinguishable from camera transport
+          // failure without needing logcat on device.
+          nextDetectionStatus =
+              'MoveNet: $moveNetDetail · $_liveFrameCount frames';
+          nextFeedback = 'No person detected - adjust position or lighting';
+        } else {
+          nextDetectionStatus = null;
+          nextFeedback = 'No person detected - step back into frame';
+        }
+
+        final renderedStateChanged =
+            _liveKeypoints.isNotEmpty ||
+            _liveDetectionStatus != nextDetectionStatus ||
+            _liveFeedback != nextFeedback;
+        if (renderedStateChanged) {
+          setState(() {
+            _liveKeypoints = const [];
+            _liveDetectionStatus = nextDetectionStatus;
+            _liveFeedback = nextFeedback;
+          });
+        }
         return;
       }
 
@@ -1270,8 +1326,9 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
       });
     } catch (e) {
       debugPrint('Live frame processing error: $e');
-      if (mounted) {
-        setState(() => _liveDetectionStatus = 'Frame error: $e');
+      final nextDetectionStatus = 'Frame error: $e';
+      if (mounted && _liveDetectionStatus != nextDetectionStatus) {
+        setState(() => _liveDetectionStatus = nextDetectionStatus);
       }
     } finally {
       _isProcessingFrame = false;
@@ -1386,6 +1443,8 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
 
     setState(() {
       _selectedMediaFile = null;
+      _selectedMediaBytes = null;
+      _selectedMediaAspectRatio = null;
       _isVideo = false;
       _error = null;
       _analysisResult = PoseAnalysisResult(
@@ -1895,6 +1954,13 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
                     CustomPaint(
                       painter: PoseSkeletonPainter(
                         keypoints: _analysisResult!.detectedKeypoints,
+                        sourceAspectRatio:
+                            _isVideo ||
+                                (_selectedMediaFile == null &&
+                                    _selectedMediaBytes == null)
+                            ? null
+                            : _selectedMediaAspectRatio,
+                        fit: BoxFit.cover,
                       ),
                     ),
 
@@ -2099,17 +2165,19 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
     // CameraPreview owns both the texture rotation and the aspect ratio. All
     // overlays are passed as its child so they inherit exactly the same box;
     // wrapping it in a second AspectRatio is what stretched the video while
-    // recording. Keypoints are rotated into this display space by
-    // [_displayLiveKeypoints] before painting.
+    // recording. PoseSkeletonPainter receives full-frame normalized coordinates
+    // in that same output box; no extra rotation or aspect stretch is applied.
     final overlayStack = Stack(
       fit: StackFit.expand,
       children: [
         if (_displayLiveKeypoints.isNotEmpty)
-          CustomPaint(
-            painter: PoseSkeletonPainter(
-              keypoints: _displayLiveKeypoints,
-              lineColor: AppColors.emerald,
-              minConfidence: 0.12,
+          RepaintBoundary(
+            child: CustomPaint(
+              painter: PoseSkeletonPainter(
+                keypoints: _displayLiveKeypoints,
+                lineColor: AppColors.emerald,
+                minConfidence: 0.12,
+              ),
             ),
           ),
 
@@ -2269,17 +2337,26 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
       ],
     );
 
+    final fallbackAspectRatio =
+        MediaQuery.orientationOf(context) == Orientation.landscape
+        ? 4 / 3
+        : 3 / 4;
     final preview = initialized
         ? CameraPreview(controller, child: overlayStack)
-        : AspectRatio(aspectRatio: 3 / 4, child: overlayStack);
+        : AspectRatio(aspectRatio: fallbackAspectRatio, child: overlayStack);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.black,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.emerald.withValues(alpha: 0.5)),
+    return RepaintBoundary(
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.black,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.emerald.withValues(alpha: 0.5)),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(15),
+          child: preview,
+        ),
       ),
-      child: ClipRRect(borderRadius: BorderRadius.circular(15), child: preview),
     );
   }
 
@@ -2377,9 +2454,9 @@ class _PoseTrackingScreenState extends State<PoseTrackingScreen>
     );
   }
 
-  /// Keypoints are detected in the camera's upright frame; the 270° capture
-  /// lock rotates the displayed texture, so the same rotation is applied to the
-  /// points before painting. Angles and rep counting use the unrotated stream.
+  /// Keypoints are detected in the camera's upright frame. CameraPreview applies
+  /// texture rotation internally, so normally no second landmark rotation is
+  /// needed. Angles and rep counting use the unrotated stream.
   List<PoseKeypoint> get _displayLiveKeypoints =>
       PoseAnalysisService.rotateStream(
         _liveKeypoints,

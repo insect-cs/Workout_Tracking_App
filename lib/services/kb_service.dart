@@ -35,17 +35,17 @@ class KbEntry {
   }) : updatedAt = updatedAt ?? DateTime.now();
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'type': _typeToString(type),
-        'title': title,
-        'text': text,
-        'tags': tags,
-        'data': data,
-        if (embedding != null) 'embedding': embedding,
-        'source': source,
-        'version': version,
-        'updatedAt': updatedAt.toIso8601String(),
-      };
+    'id': id,
+    'type': _typeToString(type),
+    'title': title,
+    'text': text,
+    'tags': tags,
+    'data': data,
+    if (embedding != null) 'embedding': embedding,
+    'source': source,
+    'version': version,
+    'updatedAt': updatedAt.toIso8601String(),
+  };
 
   factory KbEntry.fromJson(Map<String, dynamic> json) {
     final type = _stringToType(json['type'] as String? ?? 'exercise');
@@ -57,9 +57,13 @@ class KbEntry {
       type: type,
       title: json['title'] as String,
       text: json['text'] as String,
-      tags: (json['tags'] as List<dynamic>?)?.map((e) => e as String).toList() ?? const <String>[],
+      tags:
+          (json['tags'] as List<dynamic>?)?.map((e) => e as String).toList() ??
+          const <String>[],
       data: json['data'] as Map<String, dynamic>,
-      embedding: (json['embedding'] as List<dynamic>?)?.map((e) => (e as num).toDouble()).toList(),
+      embedding: (json['embedding'] as List<dynamic>?)
+          ?.map((e) => (e as num).toDouble())
+          .toList(),
       source: json['source'] as String? ?? 'bundled',
       version: (json['version'] as num?)?.toInt() ?? 1,
       updatedAt: updatedAt,
@@ -88,22 +92,24 @@ class KbEntry {
   String get name => title;
   String get category => (data['category'] as String?) ?? '';
   String get muscleGroup => (data['muscleGroup'] as String?) ?? '';
-  List<String> get cues => (data['cues'] as List<dynamic>?)
-      ?.map((c) => c.toString())
-      .toList() ??
+  List<String> get cues =>
+      (data['cues'] as List<dynamic>?)?.map((c) => c.toString()).toList() ??
       const <String>[];
 
   /// Calories per 100 g, from the `per100g` nutrition map (foods only).
-  int get calories => ((data['per100g'] as Map<String, dynamic>?)?['kcal'] as num?)
-          ?.toInt() ??
+  int get calories =>
+      ((data['per100g'] as Map<String, dynamic>?)?['kcal'] as num?)?.toInt() ??
       0;
-  double get protein => ((data['per100g'] as Map<String, dynamic>?)?['protein'] as num?)
+  double get protein =>
+      ((data['per100g'] as Map<String, dynamic>?)?['protein'] as num?)
           ?.toDouble() ??
       0.0;
-  double get carbs => ((data['per100g'] as Map<String, dynamic>?)?['carbs'] as num?)
+  double get carbs =>
+      ((data['per100g'] as Map<String, dynamic>?)?['carbs'] as num?)
           ?.toDouble() ??
       0.0;
-  double get fat => ((data['per100g'] as Map<String, dynamic>?)?['fat'] as num?)
+  double get fat =>
+      ((data['per100g'] as Map<String, dynamic>?)?['fat'] as num?)
           ?.toDouble() ??
       0.0;
 }
@@ -145,11 +151,7 @@ class RemoteManifestEntry {
     required this.sha256,
   });
 
-  Map<String, dynamic> toJson() => {
-        'name': name,
-        'url': url,
-        'sha256': sha256,
-      };
+  Map<String, dynamic> toJson() => {'name': name, 'url': url, 'sha256': sha256};
 
   factory RemoteManifestEntry.fromJson(Map<String, dynamic> json) =>
       RemoteManifestEntry(
@@ -172,21 +174,24 @@ class RemoteManifest {
   });
 
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'files': files.map((e) => e.toJson()).toList(),
-        'fetchedAt': fetchedAt.toIso8601String(),
-      };
+    'version': version,
+    'files': files.map((e) => e.toJson()).toList(),
+    'fetchedAt': fetchedAt.toIso8601String(),
+  };
 
   factory RemoteManifest.fromJson(Map<String, dynamic> json) => RemoteManifest(
-        version: (json['version'] as num?)?.toInt() ?? 0,
-        files: (json['files'] as List<dynamic>?)
-            ?.map((e) => RemoteManifestEntry.fromJson(e as Map<String, dynamic>))
+    version: (json['version'] as num?)?.toInt() ?? 0,
+    files:
+        (json['files'] as List<dynamic>?)
+            ?.map(
+              (e) => RemoteManifestEntry.fromJson(e as Map<String, dynamic>),
+            )
             .toList() ??
         const <RemoteManifestEntry>[],
-        fetchedAt: json['fetchedAt'] != null
-            ? DateTime.tryParse(json['fetchedAt'] as String) ?? DateTime.now()
-            : DateTime.now(),
-      );
+    fetchedAt: json['fetchedAt'] != null
+        ? DateTime.tryParse(json['fetchedAt'] as String) ?? DateTime.now()
+        : DateTime.now(),
+  );
 }
 
 /// Filters for KnowledgeBase.retrieve.
@@ -208,29 +213,27 @@ class KbFilters {
   });
 
   factory KbFilters.fromMap(Map<String, dynamic> map) => KbFilters(
-        type: map['type'] != null
-            ? KbEntryType.values.firstWhere(
-                (e) => e.toString().split('.').last == map['type'],
-                orElse: () => KbEntryType.exercise,
-              )
-            : null,
-        tags: (map['tags'] as List<dynamic>?)
-            ?.map((e) => e as String)
-            .toList(),
-        muscleGroup: map['muscleGroup'] as String?,
-        equipment: map['equipment'] as String?,
-        vegType: map['vegType'] as String?,
-        keyword: map['keyword'] as String?,
-      );
+    type: map['type'] != null
+        ? KbEntryType.values.firstWhere(
+            (e) => e.toString().split('.').last == map['type'],
+            orElse: () => KbEntryType.exercise,
+          )
+        : null,
+    tags: (map['tags'] as List<dynamic>?)?.map((e) => e as String).toList(),
+    muscleGroup: map['muscleGroup'] as String?,
+    equipment: map['equipment'] as String?,
+    vegType: map['vegType'] as String?,
+    keyword: map['keyword'] as String?,
+  );
 
   Map<String, dynamic> toMap() => {
-        if (type != null) 'type': type!.toString().split('.').last,
-        if (tags != null) 'tags': tags,
-        if (muscleGroup != null) 'muscleGroup': muscleGroup,
-        if (equipment != null) 'equipment': equipment,
-        if (vegType != null) 'vegType': vegType,
-        if (keyword != null) 'keyword': keyword,
-      };
+    if (type != null) 'type': type!.toString().split('.').last,
+    if (tags != null) 'tags': tags,
+    if (muscleGroup != null) 'muscleGroup': muscleGroup,
+    if (equipment != null) 'equipment': equipment,
+    if (vegType != null) 'vegType': vegType,
+    if (keyword != null) 'keyword': keyword,
+  };
 }
 
 /// Result item from a knowledge base retrieve operation.
@@ -246,6 +249,10 @@ class KbResult {
 /// and self-updating from a remote manifest.
 class KnowledgeBase {
   static const String _kbBoxName = 'kb';
+
+  /// Bumped when bundled app-guide content changes. Existing installs refresh
+  /// their `app_guide` entries to this version without wiping learned data.
+  static const int appGuideVersion = 4;
 
   KnowledgeBase();
 
@@ -301,7 +308,11 @@ class KnowledgeBase {
         final text = item['text'] as String?;
         if (title == null || text == null) continue;
         final existing = _kbBox!.get(title);
-        if (existing != null && existing.text == text) continue;
+        if (existing != null &&
+            existing.text == text &&
+            existing.version >= appGuideVersion) {
+          continue;
+        }
         await _kbBox!.put(
           title,
           KbEntry(
@@ -312,7 +323,7 @@ class KnowledgeBase {
             tags: const ['app', 'navigation'],
             data: {'category': 'app_guide'},
             source: 'bundled',
-            version: 1,
+            version: appGuideVersion,
           ),
         );
         changed = true;
@@ -356,7 +367,9 @@ class KnowledgeBase {
     } catch (e) {
       // A malformed seed must never break generation: log it and run with an
       // empty KB so callers fall back to their deterministic skeleton.
-      debugPrint('Knowledge base seed is not valid JSON, skipping seed load: $e');
+      debugPrint(
+        'Knowledge base seed is not valid JSON, skipping seed load: $e',
+      );
       return;
     }
 
@@ -415,7 +428,9 @@ class KnowledgeBase {
       for (final item in (root['formulas'] as List)) {
         final entry = KbEntry(
           id: item['name'] as String,
-          type: item['category'] == 'formula' ? KbEntryType.formula : KbEntryType.guideline,
+          type: item['category'] == 'formula'
+              ? KbEntryType.formula
+              : KbEntryType.guideline,
           title: item['name'] as String,
           text: item['text'] as String,
           tags: item['category'] == 'app_guide'
@@ -423,7 +438,7 @@ class KnowledgeBase {
               : const <String>[],
           data: {'category': item['category']},
           source: 'bundled',
-          version: 1,
+          version: item['category'] == 'app_guide' ? appGuideVersion : 1,
         );
         await _kbBox!.put(entry.id, entry);
         addedAny = true;
@@ -436,15 +451,13 @@ class KnowledgeBase {
   }
 
   static String _entryTextFromExercise(Map<String, dynamic> ex) {
-    final cues = (ex['cues'] as List<dynamic>?)
-            ?.map((e) => e.toString())
-            .join(' ') ??
+    final cues =
+        (ex['cues'] as List<dynamic>?)?.map((e) => e.toString()).join(' ') ??
         '';
-    final setsReps = (ex['setsReps'] as Map<String, dynamic>?)
-            ?.entries
-            .where((e) => e.value is List)
-            .map((e) => '${e.key}: ${(e.value as List).join(", ")}')
-            .join('; ');
+    final setsReps = (ex['setsReps'] as Map<String, dynamic>?)?.entries
+        .where((e) => e.value is List)
+        .map((e) => '${e.key}: ${(e.value as List).join(", ")}')
+        .join('; ');
     return '${ex['name']} $cues $setsReps'.trim();
   }
 
@@ -465,7 +478,8 @@ class KnowledgeBase {
     final per100 = fd['per100g'] as Map<String, dynamic>;
     final perPiece = fd['perPiece'] as Map<String, dynamic>;
     final name = fd['name'] as String;
-    return '$name: per 100g: ${per100['kcal']} kcal, ${per100['protein']}g protein, ${per100['carbs']}g carbs, ${per100['fat']}g fat; per ${perPiece['pieceName'] ?? 'piece'}: ${perPiece['kcal']} kcal'.trim();
+    return '$name: per 100g: ${per100['kcal']} kcal, ${per100['protein']}g protein, ${per100['carbs']}g carbs, ${per100['fat']}g fat; per ${perPiece['pieceName'] ?? 'piece'}: ${perPiece['kcal']} kcal'
+        .trim();
   }
 
   static List<String> _tagsFromFood(Map<String, dynamic> fd) {
@@ -525,20 +539,26 @@ class KnowledgeBase {
       }
 
       // Muscle group (exercises only)
-      if (filters.muscleGroup != null && entry.type != KbEntryType.exercise) return false;
+      if (filters.muscleGroup != null && entry.type != KbEntryType.exercise) {
+        return false;
+      }
       if (filters.muscleGroup != null && entry.type == KbEntryType.exercise) {
         if (entry.muscleGroup != filters.muscleGroup) return false;
       }
 
       // Equipment (exercises only)
-      if (filters.equipment != null && entry.type != KbEntryType.exercise) return false;
+      if (filters.equipment != null && entry.type != KbEntryType.exercise) {
+        return false;
+      }
       if (filters.equipment != null && entry.type == KbEntryType.exercise) {
         final equipmentValue = entry.data['equipment'] as String?;
         if (equipmentValue != filters.equipment) return false;
       }
 
       // Veg type (foods only)
-      if (filters.vegType != null && entry.type != KbEntryType.food) return false;
+      if (filters.vegType != null && entry.type != KbEntryType.food) {
+        return false;
+      }
       if (filters.vegType != null && entry.type == KbEntryType.food) {
         final vegValue = entry.data['type'] as String?;
         if (vegValue != filters.vegType) return false;
@@ -566,7 +586,9 @@ class KnowledgeBase {
 
   /// Ranks entries by BM25-like overlap score and returns top-k.
   List<MapEntry<KbEntry, double>> _rankByBm25(
-      Map<KbEntry, double> scores, int k) {
+    Map<KbEntry, double> scores,
+    int k,
+  ) {
     final sortedEntries = scores.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     return sortedEntries.take(k).toList();
@@ -631,7 +653,8 @@ class KnowledgeBase {
 
     // If currently connected (or connecting)
     if (!status.contains(ConnectivityResult.none)) {
-      final lastFetched = _kbBox!.get('__lastManifestFetch')?.updatedAt ??
+      final lastFetched =
+          _kbBox!.get('__lastManifestFetch')?.updatedAt ??
           DateTime.now().subtract(const Duration(hours: 25));
       if (DateTime.now().difference(lastFetched).inHours < 24) {
         // Throttle: already fetched within 24h.
@@ -640,17 +663,20 @@ class KnowledgeBase {
 
       await _fetchAndApplyManifest(wifiOnly: wifiOnly);
       // Update fetch timestamp.
-      await _kbBox!.put('__lastManifestFetch', KbEntry(
-        id: '__lastManifestFetch',
-        type: KbEntryType.formula,
-        title: 'Manifest fetch timestamp',
-        text: '',
-        tags: const <String>[],
-        data: const <String, dynamic>{},
-        source: 'api_learned',
-        version: 0,
-        updatedAt: DateTime.now(),
-      ));
+      await _kbBox!.put(
+        '__lastManifestFetch',
+        KbEntry(
+          id: '__lastManifestFetch',
+          type: KbEntryType.formula,
+          title: 'Manifest fetch timestamp',
+          text: '',
+          tags: const <String>[],
+          data: const <String, dynamic>{},
+          source: 'api_learned',
+          version: 0,
+          updatedAt: DateTime.now(),
+        ),
+      );
     }
     // If not connected: no-op (offline-aware).
   }
@@ -743,7 +769,11 @@ class KnowledgeBase {
 
 extension KbBoxExtension on Box<KbEntry> {
   /// Convenience: retrieve top-k results for a query.
-  Future<List<KbResult>> retrieve(String query, {KbFilters? filters, int k = 10}) async {
+  Future<List<KbResult>> retrieve(
+    String query, {
+    KbFilters? filters,
+    int k = 10,
+  }) async {
     return await KnowledgeBase.instance.retrieve(query, filters: filters, k: k);
   }
 

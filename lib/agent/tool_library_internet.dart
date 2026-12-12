@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'agent_tool.dart';
 import 'tool_network.dart';
 import 'tool_source.dart';
@@ -56,6 +58,23 @@ class InternetToolLibrary {
       run: (args) => _googleSearch(args),
     ),
     AgentTool(
+      name: 'q_and_a',
+      description:
+          'Answer a general question outside the app (not about app '
+          'features or stored data) by searching Google on the device '
+          'internet connection. Use search_knowledge for app-internal '
+          'knowledge; this tool is for queries search_knowledge cannot '
+          'answer.',
+      params: const [
+        ToolParam(name: 'query', type: 'string'),
+        ToolParam(name: 'max_results', type: 'number|string', required: false),
+      ],
+      category: ToolCategory.internet,
+      strictArgs: true,
+      fallbackTool: 'google_search',
+      run: (args) => _qAndA(args),
+    ),
+    AgentTool(
       name: 'external_rest_api',
       description: 'Call an allowlisted external REST endpoint. Credentials '
           'come from secure storage by endpoint name, never from the model.',
@@ -80,7 +99,7 @@ class InternetToolLibrary {
       ],
       category: ToolCategory.internet,
       strictArgs: true,
-      fallbackTool: 'rag_search',
+      fallbackTool: 'google_search',
       run: (args) => _nutrition(args),
     ),
     AgentTool(
@@ -230,6 +249,42 @@ class InternetToolLibrary {
     }
   }
 
+  /// Q&A: a Google search used to answer a general question outside the
+  /// app. Returns the top results as unverified evidence with sources.
+  Future<ToolResult> _qAndA(Map<String, dynamic> args) async {
+    final query = _string(args, 'query', max: 200);
+    final limit = _int(args, 'max_results', fallback: 3, min: 1, max: maxResults);
+    try {
+      final result = await _googleSearch(
+        {'query': query, 'max_results': limit},
+      );
+      if (!result.ok) return result;
+      final sources = result.sources;
+      final data = {
+        'query': query,
+        'retrievedAt': _now().toUtoffsetIso(),
+        'results': sources.map((source) => source.toJson()).toList(),
+      };
+      final buffer = StringBuffer(
+        'Q&A: top Google results for "$query" (unverified):',
+      );
+      for (final source in sources) {
+        buffer.writeln();
+        buffer.writeln(source.promptLine);
+        if (source.summary.isNotEmpty) buffer.writeln('  ${source.summary}');
+      }
+      return ToolResult.success(
+        buffer.toString(),
+        data: data,
+        sources: sources,
+      );
+    } on ToolNetworkException catch (error) {
+      return _networkFailure(error);
+    } catch (error) {
+      return _unexpected(error);
+    }
+  }
+
   List<SourceAttribution> _parseGoogleResults(
     String html,
     int limit,
@@ -288,12 +343,23 @@ class InternetToolLibrary {
     } else if (href.startsWith('//')) {
       href = 'https:$href';
     }
+    // Google's anti-bot/JS page contains navigation links (support, settings,
+    // "enablejs"). Those are not search results and must never be attributed.
+    if (!href.startsWith('https://')) return null;
     final parsed = Uri.tryParse(href);
     if (parsed == null || parsed.scheme.toLowerCase() != 'https') return null;
-    // Search results are evidence, not trusted pages. Any HTTPS destination
-    // may be attributed, but never fetched or treated as verified here.
-    if (parsed.host.isEmpty) return null;
+    if (parsed.host.isEmpty || _isGoogleHost(parsed.host)) return null;
+    // Search results are evidence, not trusted pages. Any other HTTPS
+    // destination may be attributed, but never fetched or treated as verified.
     return parsed;
+  }
+
+  static bool _isGoogleHost(String host) {
+    final lower = host.toLowerCase();
+    return lower == 'google.com' ||
+        lower.endsWith('.google.com') ||
+        lower.endsWith('googleusercontent.com') ||
+        lower.endsWith('gstatic.com');
   }
 
   Future<ToolResult> _restApi(Map<String, dynamic> args) async {
@@ -795,8 +861,96 @@ class InternetToolLibrary {
   // Verified retrieval helpers
   // ------------------------------------------------------------------
 
-  /// DuckDuckGo HTML results, filtered to HTTPS URLs on the allowlist.
+  /// Web search through approved providers. Bing serves static result blocks;
+  /// DuckDuckGo's HTML endpoint is kept as a secondary provider because it
+  /// frequently answers with an anti-bot challenge instead of results.
+  /// Only HTTPS result URLs are attributed and no linked page is downloaded.
   Future<List<SourceAttribution>> _searchWeb(
+    String query,
+    int limit,
+  ) async {
+    final bing = await _searchBing(query, limit);
+    if (bing.isNotEmpty) return bing;
+    return _searchDuckDuckGo(query, limit);
+  }
+
+  Future<List<SourceAttribution>> _searchBing(
+    String query,
+    int limit,
+  ) async {
+    final uri = Uri.https('www.bing.com', '/search', {
+      'q': query,
+      'count': '$limit',
+    });
+    final response = await http.fetchText(
+      uri,
+      headers: const {
+        'Accept': 'text/html',
+        'User-Agent': 'WorkoutTrackingApp/1.4 (in-app agent; web search)',
+      },
+    );
+    final results = <SourceAttribution>[];
+    for (final match in RegExp(
+      r'<li\s+class="b_algo"[^>]*>(.*?)</li>',
+      caseSensitive: false,
+      dotAll: true,
+    ).allMatches(response.body)) {
+      if (results.length >= limit) break;
+      final block = match.group(1) ?? '';
+      final link = RegExp(
+        r'<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>',
+        caseSensitive: false,
+        dotAll: true,
+      ).firstMatch(block);
+      if (link == null) continue;
+      final target = _bingResultUrl(link.group(1) ?? '');
+      if (target == null) continue;
+      final title = _stripHtml(link.group(2) ?? '');
+      final summaryMatch = RegExp(
+        r'<p[^>]*>(.*?)</p>',
+        caseSensitive: false,
+        dotAll: true,
+      ).firstMatch(block);
+      final summary = _clip(_stripHtml(summaryMatch?.group(1) ?? ''), 400);
+      if (title.isEmpty && summary.isEmpty) continue;
+      results.add(
+        SourceAttribution(
+          title: title.isEmpty ? _clip(target.host, 120) : _clip(title, 120),
+          url: target.toString(),
+          publisher: target.host,
+          retrievedAt: response.fetchedAt,
+          summary: summary,
+          kind: 'web',
+        ),
+      );
+    }
+    return results;
+  }
+
+  Uri? _bingResultUrl(String rawHref) {
+    var href = _htmlDecode(rawHref.trim());
+    if (href.startsWith('//')) href = 'https:$href';
+    var target = Uri.tryParse(href);
+    // Bing wraps destinations in /ck/a?...&u=a1<base64url>.
+    if (target != null &&
+        target.host.toLowerCase() == 'www.bing.com' &&
+        target.path == '/ck/a') {
+      final wrapped = target.queryParameters['u'];
+      if (wrapped == null || !wrapped.startsWith('a1')) return null;
+      var encoded = wrapped.substring(2).replaceAll('-', '+').replaceAll('_', '/');
+      encoded += '=' * ((4 - encoded.length % 4) % 4);
+      try {
+        target = Uri.tryParse(utf8.decode(base64.decode(encoded)));
+      } on FormatException {
+        return null;
+      }
+    }
+    if (target == null || target.scheme.toLowerCase() != 'https') return null;
+    if (target.host.isEmpty) return null;
+    return target;
+  }
+
+  Future<List<SourceAttribution>> _searchDuckDuckGo(
     String query,
     int limit,
   ) async {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -6,6 +8,7 @@ import '../theme/app_colors.dart';
 import '../ai/ai_mode.dart';
 import '../ai/local_model_service.dart';
 import '../ai/model_download_controller.dart';
+import '../state/local_model_preferences.dart';
 
 
 /// Screen for managing on-device local models.
@@ -57,6 +60,8 @@ class _LocalModelScreenState extends State<LocalModelScreen> {
     _aiModeController.addListener(_onModeChanged);
     _refreshInstallState(notify: false);
     _updateRamRecommendation(notify: false);
+    unawaited(LocalModelPreferences.ensureLoaded());
+    LocalModelPreferences.autoUpdate.addListener(_onAutoUpdateChanged);
   }
 
   @override
@@ -65,11 +70,16 @@ class _LocalModelScreenState extends State<LocalModelScreen> {
     // background and reattaches when this screen is opened again.
     _download.removeListener(_onDownloadChanged);
     _aiModeController.removeListener(_onModeChanged);
+    LocalModelPreferences.autoUpdate.removeListener(_onAutoUpdateChanged);
     _hfTokenController.dispose();
     super.dispose();
   }
 
   void _onModeChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onAutoUpdateChanged() {
     if (mounted) setState(() {});
   }
 
@@ -533,8 +543,8 @@ class _LocalModelScreenState extends State<LocalModelScreen> {
   Widget _buildKBAutoUpdateRow() {
     return SwitchListTile(
       title: const Text('Auto-update'),
-      value: true, // TODO: read from prefs
-      onChanged: (_) {},
+      value: LocalModelPreferences.autoUpdate.value,
+      onChanged: (next) => LocalModelPreferences.setAutoUpdate(next),
       activeThumbColor: AppColors.primaryOrange,
     );
   }

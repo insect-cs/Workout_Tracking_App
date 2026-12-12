@@ -91,3 +91,4 @@ android/key.properties
 /kb.lock
 /analyze_out*.txt
 /analyze_tmp.txt
+.kotlin/

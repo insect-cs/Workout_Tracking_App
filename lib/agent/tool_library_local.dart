@@ -352,7 +352,7 @@ class LocalToolLibrary {
           'date': DietState.keyFor(snapshot.date),
           'slot': entry.slotHour,
           'slotLabel': slotLabel(entry.slotHour),
-          'type': entry.type.name,
+          'type': dietActivityTypeLabel(entry.type),
           'label': entry.label,
           'calories': entry.calories,
           'waterMl': entry.waterMl,

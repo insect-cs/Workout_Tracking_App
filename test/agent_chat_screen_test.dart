@@ -6,6 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:workout_app/ai/ai_mode.dart';
+import 'package:workout_app/agent/agent_history_store.dart';
+import 'package:workout_app/agent/agent_message.dart';
+import 'package:workout_app/agent/tui_execution.dart';
 import 'package:workout_app/screens/agent_chat_screen.dart';
 import 'package:workout_app/services/api_key_service.dart';
 import 'package:workout_app/services/local_store.dart';
@@ -31,6 +34,8 @@ void main() {
   });
 
   setUp(() async {
+    await AgentHistoryStore.instance.resetForTesting();
+    await TuiExecutionMonitor.instance.resetForTesting();
     await LocalStore.instance.resetForTesting();
     // The secure-storage platform channel has no implementation in widget
     // tests; without this the first agent turn would wait on it forever.
@@ -101,6 +106,35 @@ void main() {
     expect(find.textContaining('copied'), findsWidgets);
   });
 
+  testWidgets('clearing the persisted history also clears an open chat',
+      (tester) async {
+    await AgentHistoryStore.instance.save(
+      AgentChatHistory(
+        messages: [
+          AgentChatMessage(
+            id: 'old',
+            role: ChatRole.user,
+            text: 'old deleted-session message',
+            createdAt: DateTime(2026, 1, 2),
+          ),
+        ],
+        mode: 'api',
+      ),
+    );
+
+    await tester.pumpWidget(const MaterialApp(home: AgentChatScreen()));
+    await tester.pumpAndSettle();
+    expect(find.text('old deleted-session message'), findsOneWidget);
+
+    final version = AgentHistoryStore.clearVersion.value;
+    await AgentHistoryStore.instance.clear();
+    await tester.pumpAndSettle();
+
+    expect(AgentHistoryStore.clearVersion.value, version + 1);
+    expect(find.text('old deleted-session message'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('switching between API and Local mode in the app bar works', (
     tester,
   ) async {
@@ -125,6 +159,35 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('Switched to API mode.'), findsOneWidget);
+  });
+
+  testWidgets('chat does not overflow on a narrow phone in either mode',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await seedBothModes();
+
+    await tester.pumpWidget(const MaterialApp(home: AgentChatScreen()));
+    await tester.pumpAndSettle();
+
+    // A long user bubble previously pushed the copy button past its maxWidth.
+    await tester.enterText(
+      find.byType(TextField),
+      'Add 2 eggs to breakfast and set calories from USDA please',
+    );
+    await tester.tap(find.byType(FilledButton));
+    await tester.pumpAndSettle();
+
+    // Local mode adds a status chip that overflowed the app bar by ~19px.
+    await tester.tap(find.byType(DropdownButton<AiMode>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Local (Offline)').last);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Switched to Local mode.'), findsOneWidget);
   });
 
   testWidgets('selecting Local without a model shows an error and stays on API', (

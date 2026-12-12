@@ -82,6 +82,7 @@ class ToolNetworkPolicy {
 
   static const Set<String> defaultAllowedHosts = {
     'duckduckgo.com',
+    'bing.com',
     'wikipedia.org',
     'nih.gov',
     'openfoodfacts.org',
@@ -380,6 +381,22 @@ class ToolHttpClient {
     if (_ownsClient) _client.close();
   }
 
+  /// Sends one request, converting transport-level failures (socket errors,
+  /// CORS "Failed to fetch" client errors, etc.) into structured
+  /// [ToolNetworkException]s. Raw exceptions must never escape to tool code,
+  /// where they would surface as "The internet tool has failed: clientException
+  /// ..." instead of a clean structured error the fallback chain can use.
+  Future<http.StreamedResponse> _sendWithTimeout(http.Request request) async {
+    try {
+      return await _client.send(request);
+    } catch (error) {
+      throw ToolNetworkException(
+        ToolNetworkFailure.requestFailed,
+        'Request failed: ${_clip(error.toString(), 160)}',
+      );
+    }
+  }
+
   Future<NetworkResponse> _fetchOnce(
     Uri uri, {
     required String method,
@@ -402,7 +419,7 @@ class ToolHttpClient {
         request.headers['Content-Type'] = 'application/json';
       }
 
-      final streamed = await _client.send(request).timeout(
+      final streamed = await _sendWithTimeout(request).timeout(
         timeout,
         onTimeout: () => throw const ToolNetworkException(
           ToolNetworkFailure.timeout,
@@ -579,6 +596,9 @@ class ToolHttpClient {
       status == 303 ||
       status == 307 ||
       status == 308;
+
+  static String _clip(String text, int max) =>
+      text.length <= max ? text : '${text.substring(0, max - 1)}…';
 
   static bool _isTransientHttpError(ToolNetworkException error) =>
       error.failure == ToolNetworkFailure.rateLimited ||
